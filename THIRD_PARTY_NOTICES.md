@@ -31,3 +31,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE
 ```
+
+
+## Optional MFG Unlocker
+
+The optional installer and early-load/capability handling follow [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) (GPL-3.0; see upstream history and LICENSE). The independently developed [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) is MIT-licensed; see its upstream LICENSE and release notices (including third-party components). Its pinned v1.7.2 DLL is downloaded only on request, not distributed in this repository or release packages. NVIDIA does not support the mod.

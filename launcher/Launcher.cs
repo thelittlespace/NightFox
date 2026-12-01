@@ -351,6 +351,8 @@ namespace Foxhound
         public bool Nvidia { get { return Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0; } }
         // DLSS Multi Frame Generation (3x, 4x): GeForce RTX 50 cards.
         public bool Rtx50 { get { return Nvidia && System.Text.RegularExpressions.Regex.IsMatch(Name, @"RTX\s*50\d\d"); } }
+        // Only consumer GeForce RTX 20/30 are offered the third-party mod.
+        public bool LegacyRtx { get { return Nvidia && Regex.IsMatch(Name, @"\bGeForce\s+RTX\s*(20|30)\d\d\b", RegexOptions.IgnoreCase); } }
         public bool Amd { get { return Name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0; } }
 
         public static Card Detect()
@@ -454,12 +456,18 @@ namespace Foxhound
                     new string[] { "off", "dlaa", "quality", "balanced", "performance" },
                     new string[] { "Off (the title's own upscaling)", "DLAA (scene at full size)", "Quality (scene at 67%)", "Balanced (scene at 58%)", "Performance (scene at 50%)" },
                     "NVIDIA RTX cards, both profiles (on Series S it takes the place of the title's own upscaling to 1080p). Needs the folder of NVIDIA's Streamline SDK (set above; NVIDIA's licence does not let it be shipped here). A smaller scene is less work for the card; where the processor is the limit it changes nothing."),
+                new Opt("mfg_unlocker", "MFG Unlocker", false, "0",
+                    new string[] { "0", "1" },
+                    new string[] { "Off", "On (RTX 20/30, third-party mod)" },
+                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. On: downloads the pinned, SHA-256 checked DLL at next Play. Loaded only with DLSS Frame Generation; not supported by NVIDIA. Turn off and restart if unstable. No driver files are changed."),
                 new Opt("framegen", "Frame Generation", false, "0",
-                    card.Rtx50 ? new string[] { "0", "1", "3", "4", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
-                    card.Rtx50
-                        ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
-                        : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
-                    "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x and 4x (RTX 50 only) are DLSS Multi Frame Generation, not tested here. " +
+                    card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
+                    card.LegacyRtx
+                        ? new string[] { "Off", "2x (MFG Unlocker, needs DLSS)", "3x (MFG Unlocker, experimental)", "4x (MFG Unlocker, experimental)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
+                        : card.Rtx50
+                            ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
+                            : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
+                    "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x and 4x are native on RTX 50 and experimental with MFG Unlocker on RTX 20/30; the runtime limits the count to what is available. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside victory.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
                     "Experimental: reports of the title stopping at its first loading with DLSS on: with the 60 fps frame rate (RTX 4090, RTX 5070 Ti), and with 30 fps on a PC whose memory for programs (RAM and page file) was nearly used up (RTX 5070, issue #9)."),
@@ -539,7 +547,7 @@ namespace Foxhound
             "VICTORY_DLSS", "VICTORY_DLSS_MODE", "VICTORY_DLSS_PRESET", "VICTORY_FRAMEGEN", "VICTORY_STREAMLINE_DIR", "VICTORY_VRAM_BUDGET_MB",
             "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_RIPE_BLOCKS",
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_BVH_BUILDER", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
-            "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR", "VICTORY_BCPACK_SAMPLES",
+            "VICTORY_MFG_UNLOCKER", "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR", "VICTORY_BCPACK_SAMPLES",
         };
 
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
@@ -578,6 +586,8 @@ namespace Foxhound
             string res = s.Get("resolution", "1440");
             if (res == "3440") env["VICTORY_NATIVE_ULTRAWIDE"] = "1";
             else if (res == "1440") env["VICTORY_NATIVE_1440P"] = "1";
+            bool mfg = card.LegacyRtx && s.Get("mfg_unlocker", "0") == "1";
+            if (mfg) env["VICTORY_MFG_UNLOCKER"] = "1";
             string dlss = s.Get("dlss", "balanced");
             if (dlss != "off" && DlssUsable(s, card))
             {
@@ -585,11 +595,11 @@ namespace Foxhound
                 env["VICTORY_DLSS_MODE"] = dlss;
                 env["VICTORY_STREAMLINE_DIR"] = StreamlineDir(s);
                 string fg = s.Get("framegen", "0");
-                if (fg == "1" || fg == "3" || fg == "4")
+                if ((fg == "1" && (!card.LegacyRtx || mfg)) || ((fg == "3" || fg == "4") && (card.Rtx50 || mfg)))
                 {
                     env["VICTORY_FRAMEGEN"] = "1";
-                    // 3x and 4x: Multi Frame Generation, RTX 50 only (the layer asks no more than the card can).
-                    if (fg != "1" && card.Rtx50) env["VICTORY_FRAMEGEN_FRAMES"] = fg;
+                    // The layer asks no more than Streamline reports, even with the mod.
+                    if (fg != "1") env["VICTORY_FRAMEGEN_FRAMES"] = fg;
                 }
             }
             double limit;
@@ -1019,6 +1029,7 @@ namespace Foxhound
             }
             bool dlss = Settings.DlssUsable(store, card);
             boxes["dlss"].Enabled = dlss;
+            boxes["mfg_unlocker"].Enabled = card.LegacyRtx;
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
@@ -1049,7 +1060,23 @@ namespace Foxhound
             ComboBox c = (ComboBox)sender;
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
-            store.Set(o.Key, o.Values[c.SelectedIndex]);
+            string choice = o.Values[c.SelectedIndex];
+            bool legacyFg = card.LegacyRtx && o.Key == "framegen" && (choice == "1" || choice == "3" || choice == "4");
+            if (legacyFg && store.Get("mfg_unlocker", "0") != "1")
+            {
+                if (MessageBox.Show(this, "DLSS Frame Generation on RTX 20/30 requires MFG Unlocker, an experimental third-party mod. Download it from its author's GitHub release on the next Play? NVIDIA does not support this.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    Fill();
+                    return;
+                }
+                store.Set("mfg_unlocker", "1");
+            }
+            store.Set(o.Key, choice);
+            if (o.Key == "mfg_unlocker" && choice == "0")
+            {
+                string fg = store.Get("framegen", "0");
+                if (card.LegacyRtx && (fg == "1" || fg == "3" || fg == "4")) store.Set("framegen", "0");
+            }
             // Frame generation of AMD's or Lossless Scaling's with DLSS Quality froze the development PC; with Balanced not.
             string fgNow = store.Get("framegen", "0"), dlssNow = store.Get("dlss", "balanced");
             if (o.Key == "framegen" && (fgNow == "fsr" || fgNow == "lossless") && (dlssNow == "quality" || dlssNow == "dlaa")) store.Set("dlss", "balanced");
@@ -1768,6 +1795,14 @@ namespace Foxhound
                     int got = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0 || D3d12Check.Missing(here)) { Ui(delegate { BackToLauncher("Microsoft's Direct3D 12 runtime could not be fetched (see get-d3d12.log under Logs)."); }); return; }
+                }
+                string mfg;
+                if (!prepareOnly && env.TryGetValue("VICTORY_MFG_UNLOCKER", out mfg) && mfg == "1")
+                {
+                    Stage("Checking MFG Unlocker", "Optional third-party mod from GitHub; download once, SHA-256 checked.", -1, 0);
+                    int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { });
+                    if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                    if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified or downloaded (see get-mfg.log under Logs). Turn it off to play without the mod."); }); return; }
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                 // The tools cannot ask the card as a run does: NVIDIA and Intel cards run waves of

@@ -4,6 +4,7 @@
 #   .\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy'
 #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss off            the title's own upscaling, no DLSS
 #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
+#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -MfgUnlocker -FrameGenFrames 3
 #   .\scripts\play-foxhound.ps1 -Exe ... -SeriesS             Series S profile (1280x720 inside, faster, softer)
 #   .\scripts\play-foxhound.ps1 -Exe ... -Build diag          diagnostics build (slower; captures, timelines)
 #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
@@ -29,6 +30,9 @@ param(
     [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance')][string]$Dlss = 'balanced',
     # DLSS Frame Generation (RTX 40 or later, hardware-accelerated GPU scheduling on); needs DLSS.
     [switch]$FrameGen,
+    # Optional third-party MFG Unlocker (RTX 20/30, experimental); implies DLSS Frame Generation.
+    [switch]$MfgUnlocker,
+    [ValidateSet(2, 3, 4)][int]$FrameGenFrames = 2,
     # Frames begin every 1/Fps s whatever the title asks (it asks 1/30); the frame time is the layer's limit.
     [ValidateRange(1, 1000)][int]$Fps = 0,
     [switch]$PrepareOnly,
@@ -83,7 +87,11 @@ if ($Dlss -ne 'off') {
     $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { 'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64' }
     if (Test-Path (Join-Path $sl 'sl.interposer.dll')) {
         $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
-        if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1' }
+        if ($FrameGen -or $MfgUnlocker) {
+            $settings.VICTORY_FRAMEGEN = '1'
+            $settings.VICTORY_FRAMEGEN_FRAMES = [string]$FrameGenFrames
+            if ($MfgUnlocker) { $settings.VICTORY_MFG_UNLOCKER = '1' }
+        }
     } else {
         Write-Host "No NVIDIA Streamline in $sl (set VICTORY_STREAMLINE_DIR, see README): running without DLSS."
     }

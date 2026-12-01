@@ -251,6 +251,8 @@ struct Functions {
 static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
 static DLSS_READY: AtomicBool = AtomicBool::new(false);
 static FG_READY: AtomicBool = AtomicBool::new(false);
+// Only a successfully loaded MFG Unlocker can override the native DLSS-G capability answer.
+static MFG_LOADED: AtomicBool = AtomicBool::new(false);
 
 /// Streamline's proxies kept for frame generation: the device that made the
 /// direct queue and the queue the swap chain is made on.
@@ -352,7 +354,7 @@ static FG_RAISE: AtomicBool = AtomicBool::new(false);
 
 /// Frames shown for each rendered one with frame generation
 /// (`VICTORY_FRAMEGEN_FRAMES`, 2 to 4; 2 when unset): 3 and 4 are DLSS
-/// Multi Frame Generation, which RTX 50 cards offer. Asked for as frames to
+/// Multi Frame Generation (native on RTX 50, experimental on legacy RTX with a mod). Asked for as frames to
 /// generate (one less), and no more than frame generation says it can.
 fn frames_to_generate(most: u32) -> u32 {
     static SHOWN: OnceLock<u32> = OnceLock::new();
@@ -539,8 +541,20 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
         if code == 0 { Ok(()) } else { Err(format!("{} ({code})", abi::result_name(code))) }
     };
     let dlss = asked.dlss && report("DLSS Super Resolution", abi::FEATURE_DLSS, supported(abi::FEATURE_DLSS), sl);
+    // As in VIctory-NVIDIA: the loaded mod may answer for DLSS-G on a legacy RTX,
+    // while the actual Reflex check and device/feature-function checks still apply.
+    let mfg_loaded = MFG_LOADED.load(Acquire);
     let framegen = framegen_asked
-        && report("DLSS Frame Generation", abi::FEATURE_DLSS_G, supported(abi::FEATURE_DLSS_G), sl)
+        && (if mfg_loaded && dlss {
+            let native = supported(abi::FEATURE_DLSS_G);
+            tracing::info!(
+                native_supported = native.is_ok(),
+                "MFG Unlocker loaded: attempting experimental DLSS Frame Generation regardless of the native capability answer"
+            );
+            true
+        } else {
+            report("DLSS Frame Generation", abi::FEATURE_DLSS_G, supported(abi::FEATURE_DLSS_G), sl)
+        })
         && report("Reflex", abi::FEATURE_REFLEX, supported(abi::FEATURE_REFLEX), sl);
     tracing::info!(
         library = %path.display(),
@@ -548,6 +562,7 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
         adapter = adapter.as_ref().map_or("?", |a| a.0.as_str()),
         dlss,
         framegen,
+        mfg_loaded,
         mode = asked.mode.name(),
         preset = asked.preset,
         "Streamline loaded (manual hooking, no downloads)"
@@ -612,6 +627,36 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
         abi::LOG_WARN if !noise => tracing::warn!(target: "streamline", "{text}"),
         _ => tracing::debug!(target: "streamline", "{text}"),
     }
+}
+
+/// Load the verified third-party mod into this process before creating a graphics device.
+/// Keep it loaded for the lifetime of the process; a failed load never enables the mod path.
+pub fn load_mfg_unlocker(path: &Path) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
+    };
+    if MFG_LOADED.load(Acquire) {
+        return Ok(());
+    }
+    let path = std::path::absolute(path).map_err(|why| why.to_string())?;
+    let name = wide(&path);
+    // SAFETY: NUL-terminated absolute path; keep the returned module loaded.
+    let module = unsafe {
+        LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        )
+    };
+    if module.is_null() {
+        // SAFETY: read the calling thread's last error after a failed Windows API call.
+        let code = unsafe { GetLastError() };
+        return Err(format!("LoadLibraryExW failed (Windows error {code})"));
+    }
+    MFG_LOADED.store(true, Release);
+    tracing::info!(dll = %path.display(), "MFG Unlocker: loaded (third-party mod, not NVIDIA support)");
+    Ok(())
 }
 
 fn wide(path: &Path) -> Vec<u16> {

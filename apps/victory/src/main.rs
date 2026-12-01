@@ -7,6 +7,8 @@
 mod agility;
 mod census;
 mod inspect;
+#[cfg(windows)]
+mod mfg;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
 mod run;
@@ -160,6 +162,9 @@ enum Command {
     /// this program: Windows 10 needs it (see agility.rs).
     #[cfg(windows)]
     GetD3d12,
+    /// Download and verify the optional third-party MFG Unlocker (RTX 20/30).
+    #[cfg(windows)]
+    GetMfg,
     /// Check NVIDIA Streamline, DLSS and DLSS Frame Generation on this PC
     /// without the title (`VICTORY_STREAMLINE_DIR`, `VICTORY_DLSS_MODE`,
     /// `VICTORY_DLSS_PRESET`): what loads and what this GPU supports; with
@@ -253,6 +258,10 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
+            #[cfg(windows)]
+            if execute {
+                mfg::load_if_requested(mfg::enabled("VICTORY_DLSS"), mfg::enabled("VICTORY_FRAMEGEN"));
+            }
             load_mods();
             run::run(&exe, unimplemented, strict, execute, console)
         }
@@ -262,11 +271,14 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::GetD3d12 => agility::get_d3d12(),
         #[cfg(windows)]
+        Command::GetMfg => mfg::get_mfg().map(|_| ()),
+        #[cfg(windows)]
         Command::UpscalerCheck { output, device, present } => {
             let size = output
                 .split_once(['x', 'X'])
                 .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
                 .ok_or_else(|| anyhow::anyhow!("--output {output}: not <width>x<height>"))?;
+            mfg::load_if_requested(true, !mfg::enabled("VICTORY_STREAMLINE_PRESENT"));
             for line in victory_hle::streamline::check(size, device || present, present) {
                 println!("{line}");
             }
