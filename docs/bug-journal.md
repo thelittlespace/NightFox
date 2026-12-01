@@ -1,5 +1,7 @@
 # GPU residency bug journal
 
+Historical upstream development notes. Old executable names, timings and commit references are preserved for provenance; use the root NightFox README for current build and launch commands.
+
 ## 2026-11-25, Pacific time
 
 - **15:38, source verification.** The default `Play-VIctory.cmd` and its `fast` selector use the same local release. Its SHA-256 matches the build from `pareto-rtx-fast` at `fabb872`. The live window showed 81.4 ms/frame for an interval with 4,463 draws/frame. This observation has no controlled scene match.

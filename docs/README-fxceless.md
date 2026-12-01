@@ -108,7 +108,7 @@ use):
   (`VICTORY_CARD_ROOM_FOR_BUFFERS=1`, off).
 
 Tools and diagnostics:
-- `victory translate <shader file> --warm all --jobs N` translates every
+- `nightfox-engine translate <shader file> --warm all --jobs N` translates every
   shader ahead of a run, on the processor only (about 4.5 to 6.5 minutes
   here); the shader cache is keyed on the translator's source, so a new
   build that does not touch the translator starts warm.
@@ -154,6 +154,9 @@ described in a comment where it is read.
 - Around 24 GB of memory is in use during play.
 - A few style lints are switched off for this fork in the workspace `Cargo.toml` until the newer code is tidied.
 - Many changes here are specific to this title and this GPU, and some are marked `shortcut:` in the code where they approximate what the console does.
+
+
+The historical upstream instructions below use legacy names. For NightFox use the root README and current build scripts.
 
 Everything below this line is upstream VIctory's own README, unchanged; its
 status section describes upstream, not this fork.

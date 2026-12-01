@@ -4,7 +4,7 @@
 //! the root signatures with directly indexed descriptor heaps that every
 //! translated shader uses. With `D3D12SDKVersion` and `D3D12SDKPath` exported,
 //! Direct3D 12 loads Microsoft's newer runtime (`D3D12Core.dll`) from a
-//! `D3D12` folder beside victory.exe (`victory get-d3d12` fetches it).
+//! `D3D12` folder beside nightfox-engine.exe (`nightfox-engine get-d3d12` fetches it).
 //!
 //! The version is not a constant: a version above Windows' own runtime makes
 //! Direct3D 12 insist on the redistributable, and without the folder the start
@@ -33,7 +33,7 @@ pub struct SdkPath(*const std::ffi::c_char);
 // SAFETY: it points at a string literal, never written.
 unsafe impl Sync for SdkPath {}
 
-/// Where `D3D12Core.dll` is, from victory.exe's folder.
+/// Where `D3D12Core.dll` is, from nightfox-engine.exe's folder.
 #[unsafe(no_mangle)]
 #[used]
 pub static D3D12SDKPath: SdkPath = SdkPath(c".\\D3D12\\".as_ptr());
@@ -98,7 +98,7 @@ fn os_runtime() -> u32 {
 
 /// Asks Direct3D 12 for the version of the `D3D12\D3D12Core.dll` beside this
 /// program, or for Windows' own where there is none. First thing in `main`,
-/// and again after `victory get-d3d12` fetched the file.
+/// and again after `nightfox-engine get-d3d12` fetched the file.
 pub fn match_d3d12_core() {
     let core = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("D3D12").join("D3D12Core.dll")));
     let version = match core.as_deref().map(std::fs::read) {
@@ -114,7 +114,7 @@ pub fn match_d3d12_core() {
 /// `scripts\get-d3d12.ps1`, carried in the program: the release has no scripts.
 const FETCH: &str = include_str!("../../../scripts/get-d3d12.ps1");
 
-/// `victory get-d3d12`: runs the fetcher into `D3D12` beside this program
+/// `nightfox-engine get-d3d12`: runs the fetcher into `D3D12` beside this program
 /// (the launcher asks first, on Windows 10 without it).
 pub fn get_d3d12() -> anyhow::Result<()> {
     use anyhow::Context;
