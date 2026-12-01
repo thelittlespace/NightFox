@@ -385,7 +385,7 @@ impl FgControl {
         // frames than the initial query, and it can also reduce the maximum.
         let max = if self.live_max > 0 { self.live_max } else { queried.clamp(1, 5) };
         let chosen = requested.min(self.ceiling).min(max).max(1);
-        self.attempted_max = self.attempted_max.max(max);
+        self.attempted_max = max;
         chosen
     }
 
@@ -436,7 +436,7 @@ fn fg_state_read(code: i32) -> bool {
 
 #[cfg(test)]
 mod multiplier_tests {
-    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mod_can_override};
+    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mfg_probe_passed, mod_can_override};
 
     #[test]
     fn all_multipliers_through_six() {
@@ -472,6 +472,9 @@ mod multiplier_tests {
         c.observe(2);
         assert!(c.renegotiate(5, 5));
         assert_eq!(c.choose(5, 5), 2);
+        c.observe(5);
+        assert!(c.renegotiate(2, 5));
+        assert_eq!(c.choose(5, 2), 5);
         c.failed = true;
         c.observe(5);
         assert!(!c.renegotiate(2, 5));
@@ -495,6 +498,16 @@ mod multiplier_tests {
         assert!(!mod_can_override(false, true, true, Some(7)));
         assert!(!mod_can_override(true, false, true, Some(7)));
         assert!(!mod_can_override(true, true, false, Some(7)));
+    }
+
+    #[test]
+    fn smoke_test_rejects_merely_loaded_or_clamped_mfg() {
+        assert!(mfg_probe_passed(true, false, 6, 6, 30, 0));
+        assert!(!mfg_probe_passed(false, false, 6, 6, 180, 0));
+        assert!(!mfg_probe_passed(true, true, 6, 6, 180, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 2, 180, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 6, 29, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 6, 180, 4));
     }
 
     #[test]
@@ -684,7 +697,7 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
     let legacy = adapter.as_ref().is_some_and(|a| legacy_geforce(&a.0));
     // The verified mod may answer for the legacy GPU. Do not ignore a missing
     // adapter, disabled HAGS, outdated OS/driver, failed init, or missing hooks.
-    let framegen = framegen_asked && {
+    let framegen = framegen_asked && (!mfg_loaded || !legacy || dlss) && {
         let native = support_code(abi::FEATURE_DLSS_G);
         let code = native.as_ref().err().copied().flatten();
         if mod_can_override(mfg_loaded, dlss, legacy, code) {
@@ -716,7 +729,7 @@ fn legacy_geforce(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     let Some((_, rest)) = name.split_once("GEFORCE") else { return false };
     let Some(rest) = rest.trim_start().strip_prefix("RTX") else { return false };
-    let model = rest.trim_start().split_whitespace().next().unwrap_or("");
+    let model = rest.split_whitespace().next().unwrap_or("");
     model.len() == 4 && (model.starts_with("20") || model.starts_with("30"))
         && model.bytes().all(|b| b.is_ascii_digit())
 }
@@ -987,8 +1000,9 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
             && functions.dlssg_get_state.is_some()
             && functions.reflex_set_options.is_some()
             && functions.pcl_set_marker.is_some();
-        if have {
-            if let Some(reflex) = functions.reflex_set_options {
+        if have
+            && let Some(reflex) = functions.reflex_set_options
+        {
                 let options = abi::ReflexOptions {
                     base: abi::BaseStructure::new(abi::REFLEX_OPTIONS, 1),
                     mode: abi::REFLEX_LOW_LATENCY,
@@ -999,9 +1013,12 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
                 };
                 // SAFETY: filled options.
                 let code = unsafe { reflex(&options) };
-                tracing::info!(code, result = abi::result_name(code), "Streamline: Reflex low latency on (needed by frame generation)");
-            }
-            queue = proxied_queue(sl, device);
+                if code == 0 {
+                    tracing::info!("Streamline: Reflex low latency on (needed by frame generation)");
+                    queue = proxied_queue(sl, device);
+                } else {
+                    tracing::warn!(code, result = abi::result_name(code), "Reflex low latency failed; frame generation stays off");
+                }
         }
         FG_READY.store(have && queue.is_some(), Release);
         if !(have && queue.is_some()) {
@@ -2105,12 +2122,44 @@ pub(crate) fn resizing() {
 /// say what happened.
 pub fn check(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
     let mut lines = check_run(output, device, present);
-    lines.extend(shut_down());
+    lines.extend(shut_down(false).map(|(line, _)| line));
     lines
+}
+
+/// Strict opt-in MFG smoke test, without the title. Require actual reported
+/// presents at the requested multiplier, not just a successful DLL load or
+/// a Streamline capability answer. This does not certify game/image quality.
+pub fn check_mfg(output: [u32; 2]) -> (Vec<String>, Result<(), String>) {
+    let mut lines = check_run(output, true, true);
+    let requested = frames_to_generate(u32::MAX) + 1;
+    let applied = FG_FRAMES_ASKED.load(Relaxed) + 1;
+    let matched = FG_MATCHED_SAMPLES.load(Relaxed);
+    let status = FG_STATUS.load(Relaxed);
+    let hard_failure = calls().fg_control.failed;
+    let ready = MFG_LOADED.load(Acquire) && DLSS_READY.load(Acquire) && FG_READY.load(Acquire)
+        && SWAP_CHAIN_PROXIED.load(Acquire) && !CHECK_DEVICE_REMOVED.load(Relaxed);
+    let passed = mfg_probe_passed(ready, hard_failure, requested, applied, matched, status);
+    lines.push(format!(
+        "MFG verification: requested {requested}x, accepted {applied}x, {matched} presents reported exactly {requested} frames with status 0; final status {status:#x}; minimum 30 matching samples"
+    ));
+    let stopped = shut_down(true);
+    let shutdown_ok = stopped.as_ref().is_some_and(|(_, ok)| *ok);
+    lines.extend(stopped.map(|(line, _)| line));
+    let result = if passed && shutdown_ok {
+        Ok(())
+    } else {
+        Err("MFG smoke test failed: requested multiplier was not verified or Streamline did not shut down cleanly; inspect the lines above".into())
+    };
+    (lines, result)
+}
+
+fn mfg_probe_passed(ready: bool, hard_failure: bool, requested: u32, applied: u32, matched: u64, status: u32) -> bool {
+    ready && !hard_failure && (2..=6).contains(&requested) && requested == applied && matched >= 30 && status == 0
 }
 
 /// The host device was made for [`check`].
 static CHECK_DEVICE: AtomicBool = AtomicBool::new(false);
+static CHECK_DEVICE_REMOVED: AtomicBool = AtomicBool::new(false);
 
 /// The end of [`check`] with a device: frame generation off, our swap chain
 /// let go, Streamline shut down (`slShutdown`), before the process ends.
@@ -2120,13 +2169,19 @@ static CHECK_DEVICE: AtomicBool = AtomicBool::new(false);
 /// its swap chain still up; with it the exit code is 0 (2026-11-27, SDK
 /// 2.14.16). Nothing of Streamline is called afterwards.
 /// `VICTORY_CHECK_TEARDOWN=0`: left out.
-fn shut_down() -> Option<String> {
-    if !CHECK_DEVICE.load(Relaxed) || std::env::var("VICTORY_CHECK_TEARDOWN").is_ok_and(|v| v.trim() == "0") {
+fn shut_down(force: bool) -> Option<(String, bool)> {
+    if !force && std::env::var("VICTORY_CHECK_TEARDOWN").is_ok_and(|v| v.trim() == "0") {
         return None;
     }
-    let (sl, host) = (SL.get()?, crate::host::host()?);
-    resizing();
-    host.drop_presenter();
+    // A successful plan means slInit completed, even if no device was made.
+    PLAN.get()?;
+    let sl = SL.get()?;
+    if CHECK_DEVICE.load(Relaxed) {
+        if let Some(host) = crate::host::host() {
+            resizing();
+            host.drop_presenter();
+        }
+    }
     for ready in [&FG_READY, &DLSS_READY, &SWAP_CHAIN_PROXIED, &HUDLESS_WANTED] {
         ready.store(false, Release);
     }
@@ -2134,7 +2189,7 @@ fn shut_down() -> Option<String> {
     lock(&HUD_SUBMITTED).clear();
     // SAFETY: initialised; nothing of it is in use or called from here on.
     let code = unsafe { (sl.shutdown)() };
-    Some(format!("Streamline shut down: {} ({code})", abi::result_name(code)))
+    Some((format!("Streamline shut down: {} ({code})", abi::result_name(code)), code == 0))
 }
 
 fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
@@ -2304,6 +2359,7 @@ fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
         ));
         // SAFETY: a plain query.
         if let Err(e) = unsafe { device.GetDeviceRemovedReason() } {
+            CHECK_DEVICE_REMOVED.store(true, Relaxed);
             lines.push(format!("the device was removed while presenting: {e}"));
         }
     } else if present {

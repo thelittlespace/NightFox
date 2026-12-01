@@ -182,6 +182,10 @@ enum Command {
         /// Present for three seconds with frame generation (with --device).
         #[arg(long)]
         present: bool,
+        /// Require MFG Unlocker and the requested 2x-6x multiplier to pass a real GPU present test.
+        /// Implies --device --present; returns a nonzero exit code if not verified.
+        #[arg(long)]
+        require_mfg: bool,
     },
 }
 
@@ -268,7 +272,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::GetMfg => mfg::get_mfg().map(|_| ()),
         #[cfg(windows)]
-        Command::UpscalerCheck { output, device, present } => {
+        Command::UpscalerCheck { output, device, present, require_mfg } => {
             let size = output
                 .split_once(['x', 'X'])
                 .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
@@ -277,11 +281,22 @@ fn main() -> Result<()> {
             let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
             asked.dlss = true;
             asked.framegen = !asked.present_hook;
-            if let Err(why) = mfg::load_if_requested(&asked, true) {
-                eprintln!("MFG Unlocker unavailable: {why:#}. Probing native support only.");
-            }
-            for line in victory_hle::streamline::check(size, device || present, present) {
-                println!("{line}");
+            let loaded = mfg::load_if_requested(&asked, true);
+            if require_mfg {
+                anyhow::ensure!(loaded?, "--require-mfg needs VICTORY_MFG_UNLOCKER=1, with neither FSR nor VICTORY_STREAMLINE_PRESENT enabled");
+                let (lines, result) = victory_hle::streamline::check_mfg(size);
+                for line in lines {
+                    println!("{line}");
+                }
+                result.map_err(anyhow::Error::msg)?;
+                println!("MFG smoke test passed at the requested multiplier.");
+            } else {
+                if let Err(why) = loaded {
+                    eprintln!("MFG Unlocker unavailable: {why:#}. Probing native support only.");
+                }
+                for line in victory_hle::streamline::check(size, device || present, present) {
+                    println!("{line}");
+                }
             }
             Ok(())
         }

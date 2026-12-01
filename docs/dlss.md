@@ -322,8 +322,10 @@ $env:VICTORY_DLSS = '1'
 $env:VICTORY_FRAMEGEN = '1'
 $env:VICTORY_FRAMEGEN_FRAMES = '2'
 $env:VICTORY_STREAMLINE_DIR = 'C:\path\to\streamline\bin\x64'
-.\target\release\victory.exe upscaler-check --device --present
+.\target\release\victory.exe upscaler-check --require-mfg --output 1920x1080
 ```
+
+`--require-mfg` implies `--device --present`. It exits nonzero if the mod does not load, DLSS-G is not ready, the requested multiplier is not accepted, fewer than 30 samples report the requested number of presented frames with status 0, the device is removed, or Streamline shutdown fails. Repeat with `VICTORY_FRAMEGEN_FRAMES=3`, `4`, `5`, and `6` on actual hardware. A passing smoke test is not a guarantee of stable frame pacing or artifact-free gameplay.
 
 Or use the script launcher:
 
