@@ -1,4 +1,4 @@
-//! `victory`: the command-line front end.
+//! `nightfox-engine`: the command-line front end.
 //!
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
@@ -24,7 +24,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "victory",
+    name = "nightfox-engine",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -201,7 +201,28 @@ enum Console {
     SeriesS,
 }
 
+/// Accept NightFox-branded switches without changing the engine's inherited
+/// internal VICTORY_* ABI. This runs once, before logging or any worker threads.
+/// When both are set, the NightFox name wins.
+fn install_nightfox_environment_aliases() {
+    let aliases: Vec<_> = std::env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.to_str()?;
+            let upper = key.to_ascii_uppercase();
+            let suffix = upper.strip_prefix("NIGHTFOX_")?;
+            (!suffix.is_empty()).then(|| (format!("VICTORY_{suffix}"), value))
+        })
+        .collect();
+    for (name, value) in aliases {
+        // SAFETY: this is called at the start of main, before the program
+        // creates any worker threads or calls third-party graphics code.
+        // On Windows set_var is also thread-safe.
+        unsafe { std::env::set_var(name, value) };
+    }
+}
+
 fn main() -> Result<()> {
+    install_nightfox_environment_aliases();
     // Before anything uses Direct3D 12: the Agility SDK version it reads (agility.rs).
     #[cfg(windows)]
     agility::match_d3d12_core();
@@ -347,12 +368,12 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     let all: Vec<PathBuf> = cfg.game_dir.into_iter().chain(cfg.test_titles).collect();
     anyhow::ensure!(
         !all.is_empty(),
-        "no paths given and none configured (see victory.example.toml)"
+        "no paths given and none configured (see nightfox.example.toml)"
     );
     Ok(all)
 }
 
-/// Loads every DLL of `%LOCALAPPDATA%\victory\mods`, by name, before the title runs: a mod's own
+/// Loads every DLL of `%LOCALAPPDATA%\NightFox\mods`, by name, before the title runs: a mod's own
 /// way in, with no system DLL impersonated and nothing injected from outside. Each is named
 /// whether it loaded or not, and one that does not load costs the run nothing.
 #[cfg(windows)]
@@ -362,7 +383,7 @@ fn load_mods() {
         fn LoadLibraryW(name: *const u16) -> *mut core::ffi::c_void;
     }
     let Some(dir) = std::env::var_os("LOCALAPPDATA")
-        .map(|d| std::path::PathBuf::from(d).join("victory").join("mods"))
+        .map(|d| std::path::PathBuf::from(d).join("NightFox").join("mods"))
     else {
         return;
     };

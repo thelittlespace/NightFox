@@ -1,8 +1,8 @@
 //! Where the user's files live.
 //!
 //! Resolution order for each value: environment variable, then the config
-//! file (`VICTORY_CONFIG`, else `./victory.toml`), then the default.
-//! See `victory.example.toml` at the repository root.
+//! file (`VICTORY_CONFIG`, else `./nightfox.toml`), then the default.
+//! See `nightfox.example.toml` at the repository root.
 
 use std::path::{Path, PathBuf};
 
@@ -49,7 +49,11 @@ impl Config {
         let explicit = explicit_config_path(|k| std::env::var_os(k));
         let path = explicit
             .clone()
-            .unwrap_or_else(|| PathBuf::from("victory.toml"));
+            .unwrap_or_else(|| {
+                let current = PathBuf::from("nightfox.toml");
+                let previous = PathBuf::from("victory.toml");
+                if !current.is_file() && previous.is_file() { previous } else { current }
+            });
         let file = if path.is_file() {
             let text = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
@@ -104,7 +108,7 @@ impl Config {
     pub fn require_game_dir(&self) -> Result<&Path> {
         self.game_dir.as_deref().context(
             "no game directory configured: set VICTORY_GAME_DIR or [paths].game_dir in \
-             victory.toml (see victory.example.toml)",
+             nightfox.toml (see nightfox.example.toml)",
         )
     }
 
@@ -134,14 +138,21 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// `%LOCALAPPDATA%/victory/<name>` (elsewhere the XDG or home cache).
+/// `%LOCALAPPDATA%/NightFox/<name>` (elsewhere the XDG or home cache).
 fn default_dir(name: &str) -> Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .context("cannot determine a user directory; set VICTORY_CACHE_DIR and VICTORY_DATA_DIR")?;
-    Ok(base.join("victory").join(name))
+    let current = base.join("NightFox").join(name);
+    // Keep an existing legacy save directory when no NightFox save directory
+    // exists. Never move, overwrite or silently copy saves across forks.
+    let previous = base.join("victory").join(name);
+    if name == "data" && !current.exists() && previous.is_dir() {
+        return Ok(previous);
+    }
+    Ok(current)
 }
 
 #[cfg(test)]
@@ -209,7 +220,7 @@ mod tests {
 
     #[test]
     fn example_config_parses() {
-        let text = include_str!("../../../victory.example.toml");
+        let text = include_str!("../../../nightfox.example.toml");
         let parsed: FileConfig = toml::from_str(text).unwrap();
         assert!(parsed.paths.game_dir.is_some());
     }
