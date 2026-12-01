@@ -348,7 +348,7 @@ namespace Foxhound
     {
         public string Name = "";
         public double Gb;   // 0: not found
-        public bool Nvidia { get { return Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0; } }
+        public bool Nvidia { get { return Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("GeForce RTX", StringComparison.OrdinalIgnoreCase) >= 0; } }
         // DLSS Multi Frame Generation (3x through 6x): GeForce RTX 50 cards.
         public bool Rtx50 { get { return Nvidia && System.Text.RegularExpressions.Regex.IsMatch(Name, @"RTX\s*50\d\d"); } }
         // Only consumer GeForce RTX 20/30 are offered the third-party mod.
@@ -459,7 +459,7 @@ namespace Foxhound
                 new Opt("mfg_unlocker", "MFG Unlocker", false, "0",
                     new string[] { "0", "1" },
                     new string[] { "Off", "On (RTX 20/30, third-party mod)" },
-                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. On: downloads the pinned, SHA-256 checked DLL at next Play. Loaded only with DLSS Frame Generation; not supported by NVIDIA. Turn off and restart if unstable. No driver files are changed."),
+                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. Downloaded and SHA-256 checked at Play with DLSS Frame Generation selected. Not supported by NVIDIA. Choose Follow game in the mod menu. Turn off and restart if unstable. No driver files are changed."),
                 new Opt("framegen", "Frame Generation", false, "0",
                     card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
                     card.LegacyRtx
@@ -579,6 +579,45 @@ namespace Foxhound
             return StreamlineDir(s).Length > 0 && (card.Nvidia || card.Gb == 0);
         }
 
+        // One definition of the DLSS FG choices, shared by environment and menu.
+        public static bool IsDlssFg(string value)
+        {
+            return value == "1" || value == "3" || value == "4" || value == "5" || value == "6";
+        }
+
+        public static bool On(Dictionary<string, string> env, string key)
+        {
+            string value;
+            return env.TryGetValue(key, out value) && value != null && value.Trim() == "1";
+        }
+
+        public static bool NeedsMfg(Dictionary<string, string> env)
+        {
+            return On(env, "VICTORY_MFG_UNLOCKER") && On(env, "VICTORY_DLSS")
+                && On(env, "VICTORY_FRAMEGEN") && !On(env, "VICTORY_FSR_FRAMEGEN")
+                && (On(env, "VICTORY_THIN") || On(env, "VICTORY_ASYNC_SUBMIT"));
+        }
+
+        // Called only after DLSS has been selected and its SDK folder is available.
+        public static void SetDlssFg(Dictionary<string, string> env, Card card, string fg, bool mfg)
+        {
+            if (IsDlssFg(fg) && (mfg || card.Rtx50 || (fg == "1" && !card.LegacyRtx)))
+            {
+                env["VICTORY_FRAMEGEN"] = "1";
+                env["VICTORY_FRAMEGEN_FRAMES"] = fg == "1" ? "2" : fg;
+            }
+        }
+
+        // Check the effective folder, including an advanced override, before installing.
+        public static string MissingMfgPlugin(Dictionary<string, string> env)
+        {
+            string dir;
+            if (!env.TryGetValue("VICTORY_STREAMLINE_DIR", out dir) || string.IsNullOrWhiteSpace(dir)) return "Streamline folder not set";
+            foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" })
+                if (!File.Exists(Path.Combine(dir, file))) return file;
+            return null;
+        }
+
         public static Dictionary<string, string> Environment_(Store s, Card card)
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -595,12 +634,7 @@ namespace Foxhound
                 env["VICTORY_DLSS_MODE"] = dlss;
                 env["VICTORY_STREAMLINE_DIR"] = StreamlineDir(s);
                 string fg = s.Get("framegen", "0");
-                if ((fg == "1" && (!card.LegacyRtx || mfg)) || ((fg == "3" || fg == "4" || fg == "5" || fg == "6") && (card.Rtx50 || mfg)))
-                {
-                    env["VICTORY_FRAMEGEN"] = "1";
-                    // The layer asks no more than Streamline reports, even with the mod.
-                    if (fg != "1") env["VICTORY_FRAMEGEN_FRAMES"] = fg;
-                }
+                SetDlssFg(env, card, fg, mfg);
             }
             double limit;
             if (double.TryParse(s.Get("vram", "auto"), out limit)) env["VICTORY_VRAM_BUDGET_MB"] = ((int)(limit * 1024)).ToString();
@@ -737,7 +771,7 @@ namespace Foxhound
         }
 
         // Windows' hardware-accelerated GPU scheduling, which DLSS Frame Generation needs: 1 on, 0 off, -1 not known.
-        static int GpuScheduling()
+        public static int GpuScheduling()
         {
             try
             {
@@ -745,7 +779,8 @@ namespace Foxhound
                 {
                     object v = k == null ? null : k.GetValue("HwSchMode");
                     if (v == null) return -1;
-                    return Convert.ToInt32(v) == 2 ? 1 : 0;
+                    int mode = Convert.ToInt32(v);
+                    return mode == 2 ? 1 : mode == 1 ? 0 : -1;
                 }
             }
             catch (Exception) { return -1; }
@@ -901,10 +936,9 @@ namespace Foxhound
         public static void Fit(Form f)
         {
             float k = Dpi / 96f;
-            if (Math.Abs(k - 1f) < 0.01f) return;
             Point at = f.Location;
             Size before = f.ClientSize;
-            f.Scale(new SizeF(k, k));
+            if (Math.Abs(k - 1f) >= 0.01f) f.Scale(new SizeF(k, k));
             f.Location = at;
             // Windows keeps a window within the screen: what does not fit is reached by scrolling.
             Size full = new Size((int)Math.Round(before.Width * k), (int)Math.Round(before.Height * k));
@@ -1061,7 +1095,13 @@ namespace Foxhound
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
             string choice = o.Values[c.SelectedIndex];
-            bool legacyFg = card.LegacyRtx && o.Key == "framegen" && (choice == "1" || choice == "3" || choice == "4" || choice == "5" || choice == "6");
+            bool legacyFg = card.LegacyRtx && o.Key == "framegen" && Settings.IsDlssFg(choice);
+            if (legacyFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
+            {
+                MessageBox.Show(this, "Set the Streamline folder and enable DLSS before selecting MFG Frame Generation.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Fill();
+                return;
+            }
             if (legacyFg && store.Get("mfg_unlocker", "0") != "1")
             {
                 if (MessageBox.Show(this, "DLSS Frame Generation on RTX 20/30 requires MFG Unlocker, an experimental third-party mod. Download it from its author's GitHub release on the next Play? NVIDIA does not support this.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -1075,7 +1115,7 @@ namespace Foxhound
             if (o.Key == "mfg_unlocker" && choice == "0")
             {
                 string fg = store.Get("framegen", "0");
-                if (card.LegacyRtx && (fg == "1" || fg == "3" || fg == "4" || fg == "5" || fg == "6")) store.Set("framegen", "0");
+                if (card.LegacyRtx && Settings.IsDlssFg(fg)) store.Set("framegen", "0");
             }
             // Frame generation of AMD's or Lossless Scaling's with DLSS Quality froze the development PC; with Balanced not.
             string fgNow = store.Get("framegen", "0"), dlssNow = store.Get("dlss", "balanced");
@@ -1759,6 +1799,17 @@ namespace Foxhound
                 return;
             }
             Dictionary<string, string> env = Settings.Environment_(store, card);
+            if (!prepareOnly && Settings.NeedsMfg(env))
+            {
+                string missing = Settings.MissingMfgPlugin(env);
+                if (missing != null)
+                {
+                    MessageBox.Show(this, "MFG needs a complete NVIDIA Streamline SDK. Missing: " + missing + ". Set the correct Streamline folder, or turn off DLSS Frame Generation.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (Recommended.GpuScheduling() == 0 &&
+                    MessageBox.Show(this, "Windows reports hardware-accelerated GPU scheduling is off. MFG requires HAGS: enable it under Windows Settings > System > Display > Graphics and restart Windows. Continue anyway?", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
             env["VICTORY_GAME_DIR"] = Path.GetDirectoryName(exe);
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
             cancelled = false;
@@ -1796,13 +1847,12 @@ namespace Foxhound
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0 || D3d12Check.Missing(here)) { Ui(delegate { BackToLauncher("Microsoft's Direct3D 12 runtime could not be fetched (see get-d3d12.log under Logs)."); }); return; }
                 }
-                string mfg;
-                if (!prepareOnly && env.TryGetValue("VICTORY_MFG_UNLOCKER", out mfg) && mfg == "1")
+                if (!prepareOnly && Settings.NeedsMfg(env))
                 {
                     Stage("Checking MFG Unlocker", "Optional third-party mod from GitHub; download once, SHA-256 checked.", -1, 0);
                     int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
-                    if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified or downloaded (see get-mfg.log under Logs). Turn it off to play without the mod."); }); return; }
+                    if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                 // The tools cannot ask the card as a run does: NVIDIA and Intel cards run waves of

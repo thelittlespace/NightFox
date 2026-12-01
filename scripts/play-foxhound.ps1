@@ -40,6 +40,8 @@ param(
     [hashtable]$More = @{}
 )
 $repo = Split-Path $PSScriptRoot -Parent
+if ($MfgUnlocker -and $Dlss -eq 'off') { throw 'MFG Unlocker needs DLSS. Choose a DLSS mode or omit -MfgUnlocker.' }
+if ($FrameGenFrames -ne 2 -and -not ($FrameGen -or $MfgUnlocker)) { throw '-FrameGenFrames requires -FrameGen or -MfgUnlocker.' }
 $settings = @{
     # Submission and copy machinery
     VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
@@ -93,6 +95,7 @@ if ($Dlss -ne 'off') {
             if ($MfgUnlocker) { $settings.VICTORY_MFG_UNLOCKER = '1' }
         }
     } else {
+        if ($MfgUnlocker) { throw "MFG Unlocker needs NVIDIA Streamline in $sl (set VICTORY_STREAMLINE_DIR, see README)." }
         Write-Host "No NVIDIA Streamline in $sl (set VICTORY_STREAMLINE_DIR, see README): running without DLSS."
     }
 }
