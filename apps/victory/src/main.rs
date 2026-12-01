@@ -258,11 +258,6 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
-            #[cfg(windows)]
-            if execute {
-                mfg::load_if_requested(mfg::enabled("VICTORY_DLSS"), mfg::enabled("VICTORY_FRAMEGEN"));
-            }
-            load_mods();
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]
@@ -278,7 +273,13 @@ fn main() -> Result<()> {
                 .split_once(['x', 'X'])
                 .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
                 .ok_or_else(|| anyhow::anyhow!("--output {output}: not <width>x<height>"))?;
-            mfg::load_if_requested(true, !mfg::enabled("VICTORY_STREAMLINE_PRESENT"));
+            anyhow::ensure!(size[0] > 0 && size[1] > 0, "--output dimensions must be positive");
+            let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+            asked.dlss = true;
+            asked.framegen = !asked.present_hook;
+            if let Err(why) = mfg::load_if_requested(&asked, true) {
+                eprintln!("MFG Unlocker unavailable: {why:#}. Probing native support only.");
+            }
             for line in victory_hle::streamline::check(size, device || present, present) {
                 println!("{line}");
             }
@@ -360,6 +361,10 @@ fn load_mods() {
         .collect();
     dlls.sort();
     for dll in dlls {
+        if mfg::enabled("VICTORY_MFG_UNLOCKER") && mfg::duplicate_name(&dll) {
+            eprintln!("Skipping duplicate MFG DLL in the generic mods folder: {}", dll.display());
+            continue;
+        }
         let wide: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: `wide` is a NUL-terminated path that outlives the call.
         if unsafe { LoadLibraryW(wide.as_ptr()) }.is_null() {
@@ -370,5 +375,3 @@ fn load_mods() {
     }
 }
 
-#[cfg(not(windows))]
-fn load_mods() {}

@@ -1,56 +1,83 @@
 # Adapted from trustno1-coder/VIctory-NVIDIA scripts/get-mfg-unlocker.ps1 (GPL-3.0).
 # Optional MIT-licensed third-party mod, not NVIDIA support. No system or game DLL is replaced.
 # Pinned release v1.7.2: checks both the release ZIP and the DLL against published SHA-256.
-param(
-    [string]$To = ''
-)
+param([string]$To = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$dir = if ($To) { $To } else { Join-Path $env:LOCALAPPDATA 'victory\mfg-unlocker' }
 $version = '1.7.2'
-# From the release's SHA256SUMS.txt (also GitHub's own digest of the zip).
+$dir = if ($To) { [IO.Path]::GetFullPath($To) } else { Join-Path $env:LOCALAPPDATA "foxhound\mfg-unlocker\v$version" }
 $package = 'E002D624E3E7BA5CEDAB7211043C096FE8F555C30FF43500235A0686C7893F22'
 $module = 'A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F'
 $url = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v$version/MFGUnlocker-v$version.zip"
 
-$target = Join-Path $dir 'MFGUnlocker.dll'
-if ((Test-Path $target) -and (Get-FileHash $target -Algorithm SHA256).Hash -eq $module) {
-    Write-Host "MFG Unlocker $version is already in $dir"
-    exit 0
+function Test-MfgDigest([string]$Path, [string]$Expected) {
+    return (Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Expected)
 }
-Write-Host "MFG Unlocker $version (someone else's mod), from github.com/dashdogy/MFG-Unlocker (about 5 MB):"
-New-Item -ItemType Directory -Force $dir | Out-Null
-$stage = Join-Path $dir (".mfg-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force $stage | Out-Null
-$part = Join-Path $stage "MFGUnlocker-v$version.zip.part"
-try {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe --location --fail --silent --show-error --progress-bar --output $part $url
-        if ($LASTEXITCODE -ne 0) { throw "could not get $url" }
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+
+# Serialize installations for the same version. The lock is released even on error;
+# a terminated PowerShell process also releases its handle. Never delete the lock file.
+[IO.Directory]::CreateDirectory($dir) | Out-Null
+$lockPath = Join-Path $dir '.install.lock'
+$deadline = [DateTime]::UtcNow.AddSeconds(240)
+$lock = $null
+while (-not $lock) {
+    try {
+        $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch [IO.IOException] {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Timed out waiting for another MFG installation to finish.' }
+        Start-Sleep -Milliseconds 250
     }
-    $hash = (Get-FileHash $part -Algorithm SHA256).Hash
-    if ($hash -ne $package) { throw "the zip is not the v$version release (SHA-256 $hash); not kept" }
+}
+$stage = $null
+try {
+    $target = Join-Path $dir 'MFGUnlocker.dll'
+    if (Test-MfgDigest $target $module) {
+        Write-Host "MFG Unlocker $version already verified in $dir"
+        return
+    }
+
+    Write-Host "Downloading optional MFG Unlocker $version from github.com/dashdogy/MFG-Unlocker (about 5 MB)"
+    $stage = Join-Path $dir ('.mfg-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    $part = Join-Path $stage "MFGUnlocker-v$version.zip.part"
+
+    # Use the Windows-supplied curl, not an executable found in the game folder/PATH.
+    $curl = Join-Path ([Environment]::GetFolderPath('System')) 'curl.exe'
+    if (Test-Path -LiteralPath $curl -PathType Leaf) {
+        & $curl --location --fail --silent --show-error --connect-timeout 15 --max-time 90 --retry 2 --retry-max-time 120 --proto '=https' --proto-redir '=https' --output $part $url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit code $LASTEXITCODE): $url" }
+    } else {
+        Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing -TimeoutSec 120
+    }
+    if (-not (Test-MfgDigest $part $package)) { throw "Downloaded ZIP failed the pinned SHA-256 check; not installed." }
+
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($part)
+    $dll = Join-Path $stage 'MFGUnlocker.dll'
     try {
-        $entry = $zip.Entries | Where-Object Name -eq 'MFGUnlocker.dll' | Select-Object -First 1
-        if (-not $entry) { throw 'the zip has no MFGUnlocker.dll' }
-        $dll = Join-Path $stage "MFGUnlocker.dll"
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dll, $true)
-        # Its licence and notices (Intel's XeSS data in it is under Intel's licence), kept beside it.
+        $entries = @($zip.Entries | Where-Object Name -eq 'MFGUnlocker.dll')
+        if ($entries.Count -ne 1) { throw 'Expected exactly one MFGUnlocker.dll in the pinned ZIP.' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $dll, $false)
+        if (-not (Test-MfgDigest $dll $module)) { throw 'Extracted DLL failed the pinned SHA-256 check; not installed.' }
+        # Only named entries are extracted to fixed destinations, never ZIP entry paths.
         foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
             $doc = $zip.Entries | Where-Object Name -eq $name | Select-Object -First 1
-            if ($doc) { [IO.Compression.ZipFileExtensions]::ExtractToFile($doc, (Join-Path $dir $name), $true) }
+            if ($doc) { [IO.Compression.ZipFileExtensions]::ExtractToFile($doc, (Join-Path $stage $name), $false) }
         }
     } finally { $zip.Dispose() }
-    $hash = (Get-FileHash $dll -Algorithm SHA256).Hash
-    if ($hash -ne $module) { Remove-Item $dll -Force; throw "MFGUnlocker.dll is not the v$version file (SHA-256 $hash); not kept" }
-    Move-Item $dll $target -Force
+
+    foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
+        $doc = Join-Path $stage $name
+        if ([IO.File]::Exists($doc)) { [IO.File]::Copy($doc, (Join-Path $dir $name), $true) }
+    }
+    # Publish only the already verified file, on the same volume. A corrupt
+    # cached DLL is never loaded; an in-use DLL is not forcibly overwritten.
+    if ([IO.File]::Exists($target)) { [IO.File]::Replace($dll, $target, $null) }
+    else { [IO.File]::Move($dll, $target) }
+    if (-not (Test-MfgDigest $target $module)) { throw 'Installed DLL failed verification; do not load it.' }
+    Write-Host "MFG Unlocker $version installed and verified in $dir"
 } finally {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    if ($stage -and [IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    $lock.Dispose()
 }
-Write-Host ('  MFGUnlocker.dll  {0:N1} MB, v{1}, checked against the published SHA-256' -f ((Get-Item $target).Length / 1MB), $version)
-Write-Host "  in $dir (its licence and notices beside it)"

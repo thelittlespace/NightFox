@@ -125,6 +125,13 @@ pub fn run(
     // only if it offers one of them does the title render through its
     // FidelityFX path, which DLSS takes over (`native_1440p::prepare_upscaler`).
     let asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+    if execute {
+        // After the previous process has exited but before any device or Streamline.
+        if let Err(why) = crate::mfg::load_if_requested(&asked, false) {
+            eprintln!("MFG Unlocker unavailable: {why:#}. Continuing with native graphics support only.");
+        }
+        crate::load_mods();
+    }
     let available = victory_hle::streamline::init(&asked);
     // `VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's
     // scale with its own FidelityFX upscaling (no Streamline): DLSS's
