@@ -5,7 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main, feature/nightfox-branding]
+    branches: [main, feature/nightfox-branding, feature/launcher-redesign]
 
 permissions:
   contents: read
@@ -28,6 +28,9 @@ jobs:
       - name: MFG launcher and installer regression tests
         shell: powershell
         run: .\scripts\test-mfg.ps1
+      - name: Launcher layout and DPI smoke tests
+        shell: powershell
+        run: .\scripts\test-launcher-layout.ps1
       # The version and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
