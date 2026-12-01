@@ -282,6 +282,10 @@ struct Calls {
     last: Option<(u32, [u32; 2], [u32; 2])>,
     /// Frame generation: on, and the frame whose simulation began.
     framegen_on: bool,
+    // These are scoped to this process, not to an individual movie/loading screen.
+    // Once an explicit request is rejected, do not repeat it at every present.
+    fg_control: FgControl,
+    fg_size: [u32; 2],
     simulating: Option<u32>,
 }
 
@@ -289,6 +293,8 @@ static CALLS: Mutex<Calls> = Mutex::new(Calls {
     optimal: Vec::new(),
     last: None,
     framegen_on: false,
+    fg_control: FgControl::new(),
+    fg_size: [0; 2],
     simulating: None,
 });
 
@@ -340,17 +346,65 @@ static JITTERED: AtomicU64 = AtomicU64::new(0);
 static TITLE_MARKERS_ALL: AtomicU64 = AtomicU64::new(0);
 
 /// Frames frame generation makes for each rendered one, as asked for when it
-/// was switched on last ([`frames_to_generate`]).
+/// was successfully switched on last (0 when off). Never report a rejected request.
 static FG_FRAMES_ASKED: AtomicU32 = AtomicU32::new(0);
+static FG_MATCHED_SAMPLES: AtomicU64 = AtomicU64::new(0);
 
-/// Frame generation is to be switched on again with more generated frames:
-/// when it was switched on, the most it could make was not known yet
-/// (`slDLSSGGetState` said 1 before the feature had run), and a later state
-/// says more, up to what `VICTORY_FRAMEGEN_FRAMES` asks. Without this, 3x or
-/// 4x picked in the launcher while frame generation had been off gave 2x
-/// (user report, 2026-11-28: it only applied when chosen with the game open
-/// and restarted).
-static FG_RAISE: AtomicBool = AtomicBool::new(false);
+/// State for the multiplier negotiation. The first query may only report 2x,
+/// even on cards that report 6x once the feature has started. Recheck on a
+/// larger live capacity, not every frame. A rejected high multiplier falls back
+/// to 2x for this process; hard failures latch off until restart.
+#[derive(Debug)]
+struct FgControl {
+    live_max: u32,
+    attempted_max: u32,
+    ceiling: u32,
+    failed: bool,
+    off_failed: bool,
+}
+
+impl FgControl {
+    const fn new() -> Self {
+        Self { live_max: 0, attempted_max: 0, ceiling: 5, failed: false, off_failed: false }
+    }
+
+    fn observe(&mut self, max: u32) {
+        if max > 0 {
+            self.live_max = max.min(5);
+        }
+    }
+
+    fn renegotiate(&self, applied: u32, requested: u32) -> bool {
+        !self.failed && applied > 0 && self.live_max > 0
+            && (self.live_max < applied
+                || (self.live_max > self.attempted_max && applied < requested.min(self.ceiling)))
+    }
+
+    fn choose(&mut self, requested: u32, queried: u32) -> u32 {
+        // The live state is authoritative when available. It can expose more
+        // frames than the initial query, and it can also reduce the maximum.
+        let max = if self.live_max > 0 { self.live_max } else { queried.clamp(1, 5) };
+        let chosen = requested.min(self.ceiling).min(max).max(1);
+        self.attempted_max = self.attempted_max.max(max);
+        chosen
+    }
+
+    fn fallback(&mut self) {
+        self.ceiling = 1;
+    }
+
+    fn stopped(&mut self) {
+        self.live_max = 0;
+        self.attempted_max = 0;
+        // The session ceiling and hard-failure latch deliberately persist.
+    }
+}
+
+impl Default for FgControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Frames shown for each rendered one with frame generation
 /// (`VICTORY_FRAMEGEN_FRAMES`, 2 to 6; 2 when unset): up to five generated
@@ -382,7 +436,7 @@ fn fg_state_read(code: i32) -> bool {
 
 #[cfg(test)]
 mod multiplier_tests {
-    use super::{fg_state_read, generated_frames};
+    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mod_can_override};
 
     #[test]
     fn all_multipliers_through_six() {
@@ -393,6 +447,54 @@ mod multiplier_tests {
         assert_eq!(generated_frames(6, 3), 3);
         assert_eq!(generated_frames(6, 0), 1);
         assert_eq!(generated_frames(9, 10), 5);
+    }
+
+    #[test]
+    fn late_capacity_can_reach_6x_without_retry_storms() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 1), 1);
+        assert!(!c.renegotiate(1, 5));
+        c.observe(5);
+        assert!(c.renegotiate(1, 5));
+        assert_eq!(c.choose(5, 1), 5);
+        assert!(!c.renegotiate(5, 5));
+        c.fallback();
+        assert!(!c.renegotiate(1, 5));
+        assert_eq!(c.choose(5, 5), 1);
+        c.stopped();
+        assert_eq!(c.choose(5, 5), 1);
+    }
+
+    #[test]
+    fn live_capacity_reduction_and_hard_failure() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 5), 5);
+        c.observe(2);
+        assert!(c.renegotiate(5, 5));
+        assert_eq!(c.choose(5, 5), 2);
+        c.failed = true;
+        c.observe(5);
+        assert!(!c.renegotiate(2, 5));
+    }
+
+    #[test]
+    fn override_is_limited_to_legacy_gpu_capability_errors() {
+        for name in ["NVIDIA GeForce RTX 2070", "GeForce RTX 2060 SUPER", "NVIDIA GeForce RTX 3060 Laptop GPU"] {
+            assert!(legacy_geforce(name));
+        }
+        for name in ["NVIDIA RTX A2000", "NVIDIA RTX 2000 Ada Generation", "NVIDIA GeForce GTX 1080", "NVIDIA GeForce RTX 4070", "AMD Radeon"] {
+            assert!(!legacy_geforce(name));
+        }
+        for code in [6, 7, 31, 32] {
+            assert!(mod_can_override(true, true, true, Some(code)));
+        }
+        for code in [0, 2, 3, 4, 8, 21, 33, 34, 39] {
+            assert!(!mod_can_override(true, true, true, Some(code)));
+        }
+        assert!(!mod_can_override(true, true, true, None));
+        assert!(!mod_can_override(false, true, true, Some(7)));
+        assert!(!mod_can_override(true, false, true, Some(7)));
+        assert!(!mod_can_override(true, true, false, Some(7)));
     }
 
     #[test]
@@ -562,8 +664,8 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
     }
     let adapter = default_adapter();
     let luid = adapter.as_ref().map(|a| a.1);
-    let supported = |feature: u32| -> Result<(), String> {
-        let Some(luid) = luid else { return Err("no adapter".into()) };
+    let support_code = |feature: u32| -> Result<(), Option<i32>> {
+        let Some(luid) = luid else { return Err(None) };
         let info = abi::AdapterInfo {
             base: abi::BaseStructure::new(abi::ADAPTER_INFO, 1),
             device_luid: std::ptr::from_ref(&luid).cast(),
@@ -572,24 +674,29 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
         };
         // SAFETY: an adapter description that lives through the call.
         let code = unsafe { (sl.is_feature_supported)(feature, &info) };
-        if code == 0 { Ok(()) } else { Err(format!("{} ({code})", abi::result_name(code))) }
+        if code == 0 { Ok(()) } else { Err(Some(code)) }
     };
-    let dlss = asked.dlss && report("DLSS Super Resolution", abi::FEATURE_DLSS, supported(abi::FEATURE_DLSS), sl);
-    // As in VIctory-NVIDIA: the loaded mod may answer for DLSS-G on a legacy RTX,
-    // while the actual Reflex check and device/feature-function checks still apply.
+    let explain = |result: Result<(), Option<i32>>| {
+        result.map_err(|code| code.map_or_else(|| "no adapter".to_owned(), |code| format!("{} ({code})", abi::result_name(code))))
+    };
+    let dlss = asked.dlss && report("DLSS Super Resolution", abi::FEATURE_DLSS, explain(support_code(abi::FEATURE_DLSS)), sl);
     let mfg_loaded = MFG_LOADED.load(Acquire);
-    let framegen = framegen_asked
-        && (if mfg_loaded && dlss {
-            let native = supported(abi::FEATURE_DLSS_G);
-            tracing::info!(
-                native_supported = native.is_ok(),
-                "MFG Unlocker loaded: attempting experimental DLSS Frame Generation regardless of the native capability answer"
-            );
+    let legacy = adapter.as_ref().is_some_and(|a| legacy_geforce(&a.0));
+    // The verified mod may answer for the legacy GPU. Do not ignore a missing
+    // adapter, disabled HAGS, outdated OS/driver, failed init, or missing hooks.
+    let framegen = framegen_asked && {
+        let native = support_code(abi::FEATURE_DLSS_G);
+        let code = native.as_ref().err().copied().flatten();
+        if mod_can_override(mfg_loaded, dlss, legacy, code) {
+            tracing::info!(?code, "MFG Unlocker loaded: attempting experimental DLSS Frame Generation for a legacy RTX despite native capability rejection");
             true
         } else {
-            report("DLSS Frame Generation", abi::FEATURE_DLSS_G, supported(abi::FEATURE_DLSS_G), sl)
-        })
-        && report("Reflex", abi::FEATURE_REFLEX, supported(abi::FEATURE_REFLEX), sl);
+            report("DLSS Frame Generation", abi::FEATURE_DLSS_G, explain(native), sl)
+        }
+    } && report("Reflex", abi::FEATURE_REFLEX, explain(support_code(abi::FEATURE_REFLEX)), sl);
+    if mfg_loaded && !framegen {
+        tracing::warn!("MFG Unlocker DLL loaded, but DLSS Frame Generation did not pass feature checks");
+    }
     tracing::info!(
         library = %path.display(),
         sdk = "2.14.16",
@@ -603,6 +710,22 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
     );
     let _ = PLAN.set(Plan { asked: asked.clone(), dlss, framegen });
     Ok(Available { dlss, framegen, fsr_framegen: false })
+}
+
+fn legacy_geforce(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    let Some((_, rest)) = name.split_once("GEFORCE") else { return false };
+    let Some(rest) = rest.trim_start().strip_prefix("RTX") else { return false };
+    let model = rest.trim_start().split_whitespace().next().unwrap_or("");
+    model.len() == 4 && (model.starts_with("20") || model.starts_with("30"))
+        && model.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn mod_can_override(loaded: bool, dlss: bool, legacy: bool, code: Option<i32>) -> bool {
+    // The legacy adapter may not have had its DLSS-G feature loaded by
+    // Streamline (31); the installer already checked that the plugin exists.
+    // Feature functions and device setup below still must succeed.
+    loaded && dlss && legacy && matches!(code, Some(6 | 7 | 31 | 32))
 }
 
 /// Logs whether a feature is supported, with its requirements; whether it is.
@@ -668,10 +791,13 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
 pub fn load_mfg_unlocker(path: &Path) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::LibraryLoader::{
-        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
     };
     if MFG_LOADED.load(Acquire) {
         return Ok(());
+    }
+    if SL.get().is_some() {
+        return Err("MFG Unlocker must be loaded before Streamline initialization".into());
     }
     let path = std::path::absolute(path).map_err(|why| why.to_string())?;
     let name = wide(&path);
@@ -680,7 +806,7 @@ pub fn load_mfg_unlocker(path: &Path) -> Result<(), String> {
         LoadLibraryExW(
             name.as_ptr(),
             std::ptr::null_mut(),
-            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
         )
     };
     if module.is_null() {
@@ -1680,7 +1806,8 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         let constants = camera.constants(plan.asked.jitter, plan.asked.mvec);
         // SAFETY: constants for this frame and viewport.
         let code = unsafe { (sl.set_constants)(&constants, token, &viewport) };
-        if code != 0 {
+        let constants_ok = code == 0;
+        if !constants_ok {
             once!(warn, "frame generation: slSetConstants: {} ({code})", abi::result_name(code));
         }
         let mut resources = vec![
@@ -1730,7 +1857,7 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
             mvec_scale = ?constants.mvec_scale,
             "DLSS Frame Generation: first frame with depth and motion vectors tagged"
         );
-        code == 0
+        constants_ok && code == 0
     } else {
         if calls.framegen_on {
             // No upscaling this frame (a menu, a load): what was tagged may
@@ -1742,48 +1869,84 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
         }
         false
     };
-    // (Switched on again with more generated frames: [`FG_RAISE`].)
-    let raise = on && calls.framegen_on && FG_RAISE.swap(false, Relaxed);
-    if on != calls.framegen_on || raise {
+    let on = on && !calls.fg_control.failed;
+    let requested = frames_to_generate(u32::MAX);
+    let applied = FG_FRAMES_ASKED.load(Relaxed);
+    let renegotiate = on && calls.framegen_on && calls.fg_control.renegotiate(applied, requested);
+    if (on != calls.framegen_on || renegotiate) && (on || !calls.fg_control.off_failed) {
         let mut options = abi::DlssgOptions::new(if on { abi::DLSSG_ON } else { abi::DLSSG_OFF });
         options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
         options.num_back_buffers = 2;
         options.color_width = planes.size[0];
         options.color_height = planes.size[1];
+        calls.fg_size = planes.size;
         if on {
-            // Like VIctory-NVIDIA, query with the requested multiplier and swap-chain
-            // dimensions, rather than a null options pointer (which can report only 2x).
-            let requested = frames_to_generate(u32::MAX);
-            options.num_frames_to_generate = requested;
+            // Query using the actual swap-chain options (VIctory-NVIDIA).
+            options.num_frames_to_generate = requested.min(calls.fg_control.ceiling);
             let mut most = 1;
             if let Some(get_state) = functions.dlssg_get_state {
                 let mut state = abi::DlssgState::default();
-                // SAFETY: initialized options and a writable state, both live through the call.
+                // SAFETY: initialized options and writable state, both live through the call.
                 let code = unsafe { get_state(&viewport, &mut state, &options) };
                 if fg_state_read(code) {
                     most = state.num_frames_to_generate_max.max(1);
                 }
             }
-            options.num_frames_to_generate = frames_to_generate(most);
-            if FG_FRAMES_ASKED.swap(options.num_frames_to_generate, Relaxed) != options.num_frames_to_generate {
-                tracing::info!(
-                    requested = requested + 1,
-                    multiplier = options.num_frames_to_generate + 1,
-                    generated = options.num_frames_to_generate,
-                    most,
-                    "DLSS Frame Generation: requested and available frame multiplier (VICTORY_FRAMEGEN_FRAMES)"
-                );
-            }
+            options.num_frames_to_generate = calls.fg_control.choose(requested, most);
         }
         options.on_error_callback = Some(present_error);
         // SAFETY: filled options for viewport 0, on the presenting thread.
-        let code = unsafe { set_options(&viewport, &options) };
-        tracing::info!(frame, on, raise, code, result = abi::result_name(code), "DLSS Frame Generation switched");
-        if code == 39 && on {
-            tracing::warn!("DLSS Frame Generation is enabled with VRAM pressure; reduce multiplier or resolution if unstable");
+        let mut code = unsafe { set_options(&viewport, &options) };
+        if on && !fg_state_read(code) && options.num_frames_to_generate > 1 {
+            tracing::warn!(
+                requested = requested + 1,
+                rejected = options.num_frames_to_generate + 1,
+                code,
+                result = abi::result_name(code),
+                "DLSS Frame Generation multiplier rejected; falling back to 2x until restart"
+            );
+            calls.fg_control.fallback();
+            options.num_frames_to_generate = 1;
+            // SAFETY: same viewport and options, with the lowest multiplier.
+            code = unsafe { set_options(&viewport, &options) };
         }
         if fg_state_read(code) {
             calls.framegen_on = on;
+            let generated = if on { options.num_frames_to_generate } else { 0 };
+            FG_FRAMES_ASKED.store(generated, Relaxed);
+            if !on {
+                calls.fg_control.stopped();
+            }
+            if code == 39 && on {
+                tracing::warn!("DLSS Frame Generation is enabled with VRAM pressure; reduce multiplier or resolution if unstable");
+            }
+            if on && generated < requested {
+                tracing::warn!(requested = requested + 1, applied = generated + 1, "DLSS Frame Generation is running below the requested multiplier");
+            }
+            tracing::info!(frame, on, requested = requested + 1, applied = generated + 1, code, "DLSS Frame Generation options accepted");
+        } else {
+            // A permanent error must not trigger thousands of failed calls or
+            // claim that the rejected multiplier is active.
+            calls.fg_control.failed = true;
+            HUDLESS_WANTED.store(false, Relaxed);
+            tracing::warn!(code, result = abi::result_name(code), "DLSS Frame Generation failed; disabling until restart");
+            if on {
+                options.mode = abi::DLSSG_OFF;
+                options.num_frames_to_generate = 1;
+                // SAFETY: explicitly disable the failed feature on the same viewport.
+                let off = unsafe { set_options(&viewport, &options) };
+                if fg_state_read(off) {
+                    calls.framegen_on = false;
+                    FG_FRAMES_ASKED.store(0, Relaxed);
+                    calls.fg_control.stopped();
+                } else {
+                    calls.fg_control.off_failed = true;
+                    tracing::warn!(off, "DLSS Frame Generation could not be disabled; restart with the mod off");
+                }
+            } else {
+                calls.fg_control.off_failed = true;
+                tracing::warn!("DLSS Frame Generation could not be disabled; restart with the mod off");
+            }
         }
     }
     if calls.framegen_on {
@@ -1881,11 +2044,15 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
         if fg_state_read(code) {
             FG_SHOWN.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             FG_SHOWN_ALL.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
-            // More generated frames possible than were asked for when it was
-            // switched on, and more wanted: asked for at the next present.
-            let generating = FG_FRAMES_ASKED.load(Relaxed);
-            if generating > 0 && generating < frames_to_generate(u32::MAX) && state.num_frames_to_generate_max > generating {
-                FG_RAISE.store(true, Relaxed);
+            // An initial 2x query may become 6x after the feature starts.
+            // Observe live capacity; the state machine prevents repeated rejected requests.
+            if state.status == 0 {
+                calls.fg_control.observe(state.num_frames_to_generate_max);
+                if state.num_frames_actually_presented == frames_to_generate(u32::MAX) + 1
+                    && FG_FRAMES_ASKED.load(Relaxed) == frames_to_generate(u32::MAX)
+                {
+                    FG_MATCHED_SAMPLES.fetch_add(1, Relaxed);
+                }
             }
             let before = FG_STATUS.swap(state.status, Relaxed);
             if state.status != before {
@@ -1908,11 +2075,22 @@ pub(crate) fn resizing() {
     let Some(set_options) = FUNCTIONS.get().and_then(|f| f.dlssg_set_options) else { return };
     let mut calls = calls();
     if calls.framegen_on {
-        let options = abi::DlssgOptions::new(abi::DLSSG_OFF);
+        let mut options = abi::DlssgOptions::new(abi::DLSSG_OFF);
+        options.num_back_buffers = 2;
+        options.color_width = calls.fg_size[0];
+        options.color_height = calls.fg_size[1];
         let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
         // SAFETY: filled options.
-        unsafe { set_options(&viewport, &options) };
-        calls.framegen_on = false;
+        let code = unsafe { set_options(&viewport, &options) };
+        if fg_state_read(code) {
+            calls.framegen_on = false;
+            FG_FRAMES_ASKED.store(0, Relaxed);
+            calls.fg_control.stopped();
+        } else {
+            calls.fg_control.failed = true;
+            calls.fg_control.off_failed = true;
+            tracing::warn!(code, result = abi::result_name(code), "DLSS Frame Generation did not stop before resize; restart with the mod off");
+        }
     }
 }
 
