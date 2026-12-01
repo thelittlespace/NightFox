@@ -34,9 +34,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("branding/nightfox.png", "original NightFox logo, generated for this fork; no game data"),
     ("branding/favicon.ico", "original NightFox Windows and web icon; no game data"),
     (
-    "crates/victory-formats/src/bcpack-tables.bin",
-    "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
-)];
+        "crates/victory-formats/src/bcpack-tables.bin",
+        "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
+    ),
+];
 
 /// Signatures of formats that must never be committed.
 const FORBIDDEN_MAGIC: &[(&[u8], &str)] = &[

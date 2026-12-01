@@ -37,8 +37,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the NightFox layer")]
 [assembly: AssemblyCompany("thelittlespace")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyInformationalVersion("0.1.0-preview")]
 
 namespace NightFox
 {
@@ -191,7 +192,7 @@ namespace NightFox
     // A page file whose size Windows manages grows as needed: no warning then.
     // Windows 10's own Direct3D 12 refuses the root signatures every translated shader uses (descriptor
     // heaps indexed directly); nightfox-engine.exe then loads Microsoft's newer runtime (the D3D12 Agility SDK)
-    // from a D3D12 folder beside it (apps\victory\src\agility.rs). `victory get-d3d12` fetches it.
+    // from a D3D12 folder beside it (apps\victory\src\agility.rs). `nightfox-engine get-d3d12` fetches it.
     static class D3d12Check
     {
         static bool Windows10()
@@ -376,14 +377,14 @@ namespace NightFox
 
         public static Card Detect()
         {
-            string named = Environment.GetEnvironmentVariable("VICTORY_ADAPTER") ?? "";
+            string named = Environment.GetEnvironmentVariable("NIGHTFOX_ADAPTER") ?? Environment.GetEnvironmentVariable("VICTORY_ADAPTER") ?? "";
             foreach (string raw in Store.Load().Get("extra", "").Split('\n'))
             {
                 string line = raw.Trim();
                 int eq = line.IndexOf('=');
                 if (eq <= 0 || line.StartsWith("#")) continue;
                 string key = line.Substring(0, eq).Trim().ToUpperInvariant();
-                if (key == "VICTORY_ADAPTER" || key == "ADAPTER") named = line.Substring(eq + 1).Trim();
+                if (key == "NIGHTFOX_ADAPTER" || key == "VICTORY_ADAPTER" || key == "ADAPTER") named = line.Substring(eq + 1).Trim();
             }
             named = named.Trim();
             Card best = new Card();
@@ -517,7 +518,7 @@ namespace NightFox
                 new Opt("profile", "Profile", false, "1",
                     new string[] { "1", "2", "3", "4" },
                     new string[] { "Profile 1 (the saves so far)", "Profile 2", "Profile 3", "Profile 4" },
-                    "Separate players on one PC: each profile has its own saves and game settings (a data folder of its own under %LOCALAPPDATA%\victory), and its own name in the game (Player, Player 2, ...). Profile 1 is the folder every earlier version used."),
+                    "Separate players on one PC: each profile has its own saves and game settings (a data folder of its own under %LOCALAPPDATA%\NightFox), and its own name in the game (Player, Player 2, ...). Profile 1 is the folder every earlier version used."),
                 new Opt("priority", "Process priority", true, "normal",
                     new string[] { "normal", "above", "high" },
                     new string[] { "Normal", "Above normal", "High" },
@@ -1081,7 +1082,7 @@ namespace NightFox
             return l;
         }
 
-        public static PictureBox Mark(int size)
+        public static PictureBox Mark(int size, bool wordmark = false)
         {
             PictureBox box = new PictureBox();
             box.Size = new Size(size, size);
@@ -1090,13 +1091,41 @@ namespace NightFox
             box.AccessibleName = "NightFox logo";
             try
             {
-                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("NightFox.Icon"))
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(wordmark ? "NightFox.Logo" : "NightFox.Icon"))
                     if (stream != null)
                         using (Image image = Image.FromStream(stream)) box.Image = new Bitmap(image);
             }
             catch (Exception) { }
             box.Disposed += delegate { if (box.Image != null) box.Image.Dispose(); };
             return box;
+        }
+
+        public static void About(Form owner)
+        {
+            using (Form dialog = new ScaledForm())
+            {
+                dialog.Text = "About NightFox";
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dialog.MaximizeBox = false; dialog.MinimizeBox = false;
+                dialog.BackColor = Back; dialog.ForeColor = Text;
+                dialog.AutoScaleMode = AutoScaleMode.None;
+                dialog.ClientSize = new Size(480, 226);
+                PictureBox mark = Mark(128, true); mark.Location = new Point(18, 18);
+                Label title = Label("NightFox", Head, Text); title.Location = new Point(160, 20);
+                Label version = Label(Application.ProductVersion, Body, Accent); version.Location = new Point(162, 57);
+                Label info = Label("Independent Foxhound fork\nMaintained by thelittlespace\nGPL-3.0-or-later\nNot affiliated with Mozilla.", Small, Dim);
+                info.Location = new Point(162, 86);
+                Button repo = Button("GitHub repository", false);
+                repo.Location = new Point(18, 174); repo.Width = 210;
+                repo.Click += delegate { try { Process.Start("https://github.com/thelittlespace/NightFox"); } catch (Exception) { } };
+                Button close = Button("Close", true);
+                close.Location = new Point(342, 174); close.Width = 120;
+                close.Click += delegate { dialog.Close(); };
+                dialog.AcceptButton = close; dialog.CancelButton = close;
+                dialog.Controls.AddRange(new Control[] { mark, title, version, info, repo, close });
+                dialog.ShowDialog(owner);
+            }
         }
 
         public static Panel Banner(string title, string subtitle, string detail, int width)
@@ -1717,6 +1746,10 @@ namespace NightFox
             string gpu = string.IsNullOrEmpty(card.Name) ? "GPU not detected" : card.Name + (card.Gb > 0 ? string.Format("  |  {0:0.#} GB VRAM", card.Gb) : "");
             Panel head = Theme.Banner("NightFox", "Windows compatibility layer  |  DLSS and MFG", gpu, w);
             head.Location = new Point(x, 18);
+            Button about = Theme.Button("About", false);
+            about.Location = new Point(w - 106, 10); about.Size = new Size(96, 29);
+            about.Click += delegate { Theme.About(this); };
+            head.Controls.Add(about);
             Label sub = Theme.Label("GAME & SDK  /  Your own copy of the title", Theme.Small, Theme.Dim);
             sub.Location = new Point(x, 123);
             int y = 148;
@@ -1739,7 +1772,7 @@ namespace NightFox
             extraBox.Font = Scaling.Font("Consolas", 9f);
             extraBox.Location = new Point(x + 130, y); extraBox.Size = new Size(w - 130, 50);
             extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
-            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (VICTORY_ is put in front). The switches are described in the README and in the code where each is read. They override the lists above."; };
+            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (NIGHTFOX_ and legacy VICTORY_ prefixes are accepted). The switches are described in the README and in the code where each is read. They override the lists above."; };
             extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); };
             y += 60;
             status = new Label();

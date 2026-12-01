@@ -32,3 +32,27 @@ fn census_accepts_a_valid_path_with_no_pe_images() {
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("0 images scanned, 0 unreadable"));
 }
+
+
+#[test]
+fn nightfox_cli_and_environment_aliases() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nightfox-engine"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nightfox-engine"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_nightfox-engine"))
+        .arg("config")
+        .env("VICTORY_GAME_DIR", "old-path-for-test")
+        .env("NIGHTFOX_GAME_DIR", "nightfox-path-for-test")
+        .env_remove("VICTORY_CONFIG")
+        .env_remove("NIGHTFOX_CONFIG")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("nightfox-path-for-test"), "{stdout}");
+    assert!(!stdout.contains("old-path-for-test"), "{stdout}");
+}

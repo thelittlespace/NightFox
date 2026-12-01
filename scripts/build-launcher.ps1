@@ -15,7 +15,8 @@ $exe = Join-Path $out 'NightFox.exe'
 $brand = Join-Path $repo 'branding'
 $icon = Join-Path $brand 'favicon.ico'
 $logo = Join-Path $brand 'icon.png'
-& $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$exe" "-win32icon:$icon" "-resource:$logo,NightFox.Icon" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs')
+$wordmark = Join-Path $brand 'nightfox.png'
+& $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$exe" "-win32icon:$icon" "-resource:$logo,NightFox.Icon" "-resource:$wordmark,NightFox.Logo" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'the launcher did not compile' }
 "built $exe"
 if ($Package) {
