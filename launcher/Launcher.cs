@@ -601,7 +601,9 @@ namespace Foxhound
         // Called only after DLSS has been selected and its SDK folder is available.
         public static void SetDlssFg(Dictionary<string, string> env, Card card, string fg, bool mfg)
         {
-            if (IsDlssFg(fg) && (mfg || card.Rtx50 || (fg == "1" && !card.LegacyRtx)))
+            bool legacyMod = mfg && card.LegacyRtx;
+            bool nativeTwo = fg == "1" && !card.LegacyRtx && (card.Nvidia || string.IsNullOrEmpty(card.Name));
+            if (IsDlssFg(fg) && (legacyMod || card.Rtx50 || nativeTwo))
             {
                 env["VICTORY_FRAMEGEN"] = "1";
                 env["VICTORY_FRAMEGEN_FRAMES"] = fg == "1" ? "2" : fg;
@@ -613,9 +615,15 @@ namespace Foxhound
         {
             string dir;
             if (!env.TryGetValue("VICTORY_STREAMLINE_DIR", out dir) || string.IsNullOrWhiteSpace(dir)) return "Streamline folder not set";
-            foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" })
-                if (!File.Exists(Path.Combine(dir, file))) return file;
-            return null;
+            try
+            {
+                foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" })
+                    if (!File.Exists(Path.Combine(dir, file))) return file;
+                return null;
+            }
+            catch (ArgumentException) { return "Invalid Streamline folder"; }
+            catch (NotSupportedException) { return "Invalid Streamline folder"; }
+            catch (PathTooLongException) { return "Streamline folder path too long"; }
         }
 
         public static Dictionary<string, string> Environment_(Store s, Card card)

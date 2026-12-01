@@ -15,6 +15,37 @@ function Test-MfgDigest([string]$Path, [string]$Expected) {
     return (Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Expected)
 }
 
+# Production always passes the pinned release digests above. A separate function
+# also permits offline tests with synthetic archives (without loading any DLL).
+function Install-MfgArchive([string]$Archive, [string]$Directory, [string]$Stage, [string]$PackageHash, [string]$ModuleHash) {
+    if (-not (Test-MfgDigest $Archive $PackageHash)) { throw 'Downloaded ZIP failed the pinned SHA-256 check; not installed.' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    $dll = Join-Path $Stage 'MFGUnlocker.dll'
+    try {
+        $entries = @($zip.Entries | Where-Object Name -eq 'MFGUnlocker.dll')
+        if ($entries.Count -ne 1) { throw 'Expected exactly one MFGUnlocker.dll in the pinned ZIP.' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $dll, $false)
+        if (-not (Test-MfgDigest $dll $ModuleHash)) { throw 'Extracted DLL failed the pinned SHA-256 check; not installed.' }
+        # Only named entries are extracted to fixed destinations, never ZIP entry paths.
+        foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
+            $doc = $zip.Entries | Where-Object Name -eq $name | Select-Object -First 1
+            if ($doc) { [IO.Compression.ZipFileExtensions]::ExtractToFile($doc, (Join-Path $Stage $name), $false) }
+        }
+    } finally { $zip.Dispose() }
+
+    foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
+        $doc = Join-Path $Stage $name
+        if ([IO.File]::Exists($doc)) { [IO.File]::Copy($doc, (Join-Path $Directory $name), $true) }
+    }
+    # Publish only the already verified file, on the same volume. A corrupt
+    # cached DLL is never loaded; an in-use DLL is not forcibly overwritten.
+    $target = Join-Path $Directory 'MFGUnlocker.dll'
+    if ([IO.File]::Exists($target)) { [IO.File]::Replace($dll, $target, (Join-Path $Stage 'previous.dll')) }
+    else { [IO.File]::Move($dll, $target) }
+    if (-not (Test-MfgDigest $target $ModuleHash)) { throw 'Installed DLL failed verification; do not load it.' }
+}
+
 # Serialize installations for the same version. The lock is released even on error;
 # a terminated PowerShell process also releases its handle. Never delete the lock file.
 [IO.Directory]::CreateDirectory($dir) | Out-Null
@@ -50,32 +81,7 @@ try {
     } else {
         Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing -TimeoutSec 120
     }
-    if (-not (Test-MfgDigest $part $package)) { throw "Downloaded ZIP failed the pinned SHA-256 check; not installed." }
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($part)
-    $dll = Join-Path $stage 'MFGUnlocker.dll'
-    try {
-        $entries = @($zip.Entries | Where-Object Name -eq 'MFGUnlocker.dll')
-        if ($entries.Count -ne 1) { throw 'Expected exactly one MFGUnlocker.dll in the pinned ZIP.' }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $dll, $false)
-        if (-not (Test-MfgDigest $dll $module)) { throw 'Extracted DLL failed the pinned SHA-256 check; not installed.' }
-        # Only named entries are extracted to fixed destinations, never ZIP entry paths.
-        foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
-            $doc = $zip.Entries | Where-Object Name -eq $name | Select-Object -First 1
-            if ($doc) { [IO.Compression.ZipFileExtensions]::ExtractToFile($doc, (Join-Path $stage $name), $false) }
-        }
-    } finally { $zip.Dispose() }
-
-    foreach ($name in 'LICENSE', 'LICENSE.txt', 'NOTICE.md', 'NOTICE.txt', 'README.md', 'README.txt') {
-        $doc = Join-Path $stage $name
-        if ([IO.File]::Exists($doc)) { [IO.File]::Copy($doc, (Join-Path $dir $name), $true) }
-    }
-    # Publish only the already verified file, on the same volume. A corrupt
-    # cached DLL is never loaded; an in-use DLL is not forcibly overwritten.
-    if ([IO.File]::Exists($target)) { [IO.File]::Replace($dll, $target, $null) }
-    else { [IO.File]::Move($dll, $target) }
-    if (-not (Test-MfgDigest $target $module)) { throw 'Installed DLL failed verification; do not load it.' }
+    Install-MfgArchive $part $dir $stage $package $module
     Write-Host "MFG Unlocker $version installed and verified in $dir"
 } finally {
     if ($stage -and [IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
