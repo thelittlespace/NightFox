@@ -30,7 +30,7 @@ No tools, no build, no AI assistant. You need your own copy of the title and abo
    | Resolution | 1080p class (Series S profile: lightest), 1440p (Series X profile, the tested one), 3440x1440 ultrawide (Series X profile, one display), 4K (Series X profile) |
    | DLSS | Off, DLAA, Quality, Balanced, Performance (NVIDIA; needs the Streamline folder, see *Set up*) |
    | MFG Unlocker | Off / On (experimental third-party mod for GeForce RTX 20/30) |
-   | Frame Generation | Off / 2x / 3x / 4x (as supported, with DLSS); AMD FSR 3 or Lossless Scaling |
+   | Frame Generation | Off / 2x / 3x / 4x / 5x / 6x (as supported, with DLSS); AMD FSR 3 or Lossless Scaling |
    | Display | Fullscreen (borderless), borderless window, window with a title bar |
    | VRAM limit | Auto (what Windows reports for your card), 6 to 24 GB |
    | Texture loading | Auto, all detail loaded (12 GB or more), detail on demand (less VRAM, can blur) |
@@ -46,7 +46,7 @@ No tools, no build, no AI assistant. You need your own copy of the title and abo
    `sl.interposer.dll`). A folder named `streamline` beside `Foxhound.exe` is found without asking. No other
    DLL is needed for native DLSS.
 
-   **RTX 20/30 (including RTX 2070):** set DLSS to Balanced, turn **MFG Unlocker** on, then choose Frame Generation 2x (try 3x/4x only if stable). Play downloads and verifies the optional [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) v1.7.2; it is not official NVIDIA support and has not been tested on this fork. Enable Windows hardware-accelerated GPU scheduling and restart Windows if necessary. F1 exposes the same settings; restart the game to apply changes. To disable the mod, turn MFG Unlocker off and restart. AMD FSR 3 remains an independent alternative. See [DLSS setup and MFG troubleshooting](docs/dlss.md#optional-mfg-unlocker-for-rtx-2030).
+   **RTX 20/30 (including RTX 2070):** set DLSS to Balanced, turn **MFG Unlocker** on, then choose Frame Generation 2x (try 3x through 6x only if stable). Play downloads and verifies the optional [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) v1.7.2; it is not official NVIDIA support and has not been tested on this fork. Enable Windows hardware-accelerated GPU scheduling and restart Windows if necessary. F1 exposes the same settings; restart the game to apply changes. To disable the mod, turn MFG Unlocker off and restart. AMD FSR 3 remains an independent alternative. See [DLSS setup and MFG troubleshooting](docs/dlss.md#optional-mfg-unlocker-for-rtx-2030).
 
 5. Behind a loading screen the launcher translates the title's shaders (2 to 5 minutes, once per version of
    foxhound) and compiles the pipelines earlier runs asked for (seconds; minutes after an update of foxhound or
@@ -464,7 +464,7 @@ development:
 | *(none)* | Series X profile, 2560x1440, DLSS Balanced (if Streamline is set up), all fixes on |
 | `-Dlss off` / `dlaa` / `balanced` / `performance` | the title's own upscaling, or another DLSS mode |
 | `-FrameGen` | DLSS Frame Generation (about +1.4 GB of VRAM) |
-| `-MfgUnlocker -FrameGenFrames 3` | Opt into the third-party mod for RTX 20/30 and request 3x (2x is the default, 4x also available) |
+| `-MfgUnlocker -FrameGenFrames 6` | Opt into the third-party mod for RTX 20/30 and request 6x (2x default, 2–6 allowed) |
 | `-SeriesS` | the Series S profile: 1280x720 inside, faster, softer |
 | `-Res 1080to1440` / `4k` | scene at 1080p upscaled by the title / the stock 3840x2160 output |
 | `-Build diag` | the diagnostics build |

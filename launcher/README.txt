@@ -69,7 +69,7 @@ MFG Unlocker     Optional third-party mod for GeForce RTX 20/30. Off by default.
                  On: downloads and checks v1.7.2 at next Play. Needs DLSS
                  and Frame Generation selected to load; restart to apply.
 Frame Generation Native RTX 40 or later, or RTX 20/30 with MFG Unlocker.
-                 On legacy RTX, try 2x before experimental 3x/4x. Enable
+                 On legacy RTX, try 2x before experimental 3x through 6x. Enable
                  Windows hardware GPU scheduling. Turn the mod off if unstable.
 Display          Fullscreen (borderless) / borderless window / window.
 VRAM limit       The most video memory the layer plans with. Auto = what

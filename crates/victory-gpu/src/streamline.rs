@@ -353,20 +353,54 @@ static FG_FRAMES_ASKED: AtomicU32 = AtomicU32::new(0);
 static FG_RAISE: AtomicBool = AtomicBool::new(false);
 
 /// Frames shown for each rendered one with frame generation
-/// (`VICTORY_FRAMEGEN_FRAMES`, 2 to 4; 2 when unset): 3 and 4 are DLSS
-/// Multi Frame Generation (native on RTX 50, experimental on legacy RTX with a mod). Asked for as frames to
-/// generate (one less), and no more than frame generation says it can.
+/// (`VICTORY_FRAMEGEN_FRAMES`, 2 to 6; 2 when unset): up to five generated
+/// frames per rendered one. As in VIctory-NVIDIA, keep the requested
+/// multiplier only if Streamline (or the loaded mod) reports support.
 fn frames_to_generate(most: u32) -> u32 {
     static SHOWN: OnceLock<u32> = OnceLock::new();
     let shown = *SHOWN.get_or_init(|| {
         let shown = std::env::var("VICTORY_FRAMEGEN_FRAMES").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(2);
-        if !(2..=4).contains(&shown) {
-            tracing::warn!(shown, "VICTORY_FRAMEGEN_FRAMES: 2, 3 or 4 frames shown for each rendered one; 2 is taken");
+        if !(2..=6).contains(&shown) {
+            tracing::warn!(shown, "VICTORY_FRAMEGEN_FRAMES: 2 through 6 frames shown for each rendered one; 2 is taken");
             return 2;
         }
         shown
     });
-    (shown - 1).min(most.max(1))
+    generated_frames(shown, most)
+}
+
+/// Convert total displayed frames to generated frames and respect the reported maximum.
+fn generated_frames(shown: u32, most: u32) -> u32 {
+    (shown.clamp(2, 6) - 1).min(most.max(1))
+}
+
+// Streamline can fill the state and apply options while warning about VRAM
+// pressure (result 39). VIctory-NVIDIA treats this as a warning, not a failure.
+fn fg_state_read(code: i32) -> bool {
+    matches!(code, 0 | 39)
+}
+
+#[cfg(test)]
+mod multiplier_tests {
+    use super::{fg_state_read, generated_frames};
+
+    #[test]
+    fn all_multipliers_through_six() {
+        for shown in 2..=6 {
+            assert_eq!(generated_frames(shown, 5), shown - 1);
+        }
+        assert_eq!(generated_frames(6, 1), 1);
+        assert_eq!(generated_frames(6, 3), 3);
+        assert_eq!(generated_frames(6, 0), 1);
+        assert_eq!(generated_frames(9, 10), 5);
+    }
+
+    #[test]
+    fn vram_warning_still_has_valid_state() {
+        assert!(fg_state_read(0));
+        assert!(fg_state_read(39));
+        assert!(!fg_state_read(1));
+    }
 }
 
 /// Sets `marker` for `frame` on the title's thread unless it is set for that
@@ -1712,34 +1746,43 @@ pub(crate) fn present_begins(frame: u64, planes: Planes<'_>) -> Option<Presentin
     let raise = on && calls.framegen_on && FG_RAISE.swap(false, Relaxed);
     if on != calls.framegen_on || raise {
         let mut options = abi::DlssgOptions::new(if on { abi::DLSSG_ON } else { abi::DLSSG_OFF });
+        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
+        options.num_back_buffers = 2;
+        options.color_width = planes.size[0];
+        options.color_height = planes.size[1];
         if on {
-            // How many it can make (1 without Multi Frame Generation).
+            // Like VIctory-NVIDIA, query with the requested multiplier and swap-chain
+            // dimensions, rather than a null options pointer (which can report only 2x).
+            let requested = frames_to_generate(u32::MAX);
+            options.num_frames_to_generate = requested;
             let mut most = 1;
             if let Some(get_state) = functions.dlssg_get_state {
                 let mut state = abi::DlssgState::default();
-                // SAFETY: a structure to fill, no options.
-                if unsafe { get_state(&viewport, &mut state, std::ptr::null()) } == 0 {
+                // SAFETY: initialized options and a writable state, both live through the call.
+                let code = unsafe { get_state(&viewport, &mut state, &options) };
+                if fg_state_read(code) {
                     most = state.num_frames_to_generate_max.max(1);
                 }
             }
             options.num_frames_to_generate = frames_to_generate(most);
             if FG_FRAMES_ASKED.swap(options.num_frames_to_generate, Relaxed) != options.num_frames_to_generate {
                 tracing::info!(
+                    requested = requested + 1,
+                    multiplier = options.num_frames_to_generate + 1,
                     generated = options.num_frames_to_generate,
                     most,
-                    "DLSS Frame Generation: frames generated for each rendered one (VICTORY_FRAMEGEN_FRAMES)"
+                    "DLSS Frame Generation: requested and available frame multiplier (VICTORY_FRAMEGEN_FRAMES)"
                 );
             }
         }
-        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
-        options.num_back_buffers = 2;
-        options.color_width = planes.size[0];
-        options.color_height = planes.size[1];
         options.on_error_callback = Some(present_error);
         // SAFETY: filled options for viewport 0, on the presenting thread.
         let code = unsafe { set_options(&viewport, &options) };
         tracing::info!(frame, on, raise, code, result = abi::result_name(code), "DLSS Frame Generation switched");
-        if code == 0 {
+        if code == 39 && on {
+            tracing::warn!("DLSS Frame Generation is enabled with VRAM pressure; reduce multiplier or resolution if unstable");
+        }
+        if fg_state_read(code) {
             calls.framegen_on = on;
         }
     }
@@ -1835,7 +1878,7 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
         // SAFETY: a structure to fill, no options (no estimate asked).
         let code = unsafe { get_state(&viewport, &mut state, std::ptr::null()) };
         spent(T_STATE, asked);
-        if code == 0 {
+        if fg_state_read(code) {
             FG_SHOWN.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             FG_SHOWN_ALL.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
             // More generated frames possible than were asked for when it was

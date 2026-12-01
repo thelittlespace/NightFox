@@ -4,7 +4,7 @@
 #   .\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy'
 #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss off            the title's own upscaling, no DLSS
 #   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
-#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -MfgUnlocker -FrameGenFrames 3
+#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -MfgUnlocker -FrameGenFrames 6
 #   .\scripts\play-foxhound.ps1 -Exe ... -SeriesS             Series S profile (1280x720 inside, faster, softer)
 #   .\scripts\play-foxhound.ps1 -Exe ... -Build diag          diagnostics build (slower; captures, timelines)
 #   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
@@ -32,7 +32,7 @@ param(
     [switch]$FrameGen,
     # Optional third-party MFG Unlocker (RTX 20/30, experimental); implies DLSS Frame Generation.
     [switch]$MfgUnlocker,
-    [ValidateSet(2, 3, 4)][int]$FrameGenFrames = 2,
+    [ValidateSet(2, 3, 4, 5, 6)][int]$FrameGenFrames = 2,
     # Frames begin every 1/Fps s whatever the title asks (it asks 1/30); the frame time is the layer's limit.
     [ValidateRange(1, 1000)][int]$Fps = 0,
     [switch]$PrepareOnly,

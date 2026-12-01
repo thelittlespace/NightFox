@@ -310,7 +310,7 @@ The [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) integration is adap
 1. Install NVIDIA Streamline as above; enable hardware-accelerated GPU scheduling (HAGS) and restart Windows if needed.
 2. In Foxhound or the F1 settings menu, choose DLSS Balanced, **MFG Unlocker: On**, and Frame Generation 2x. Press Play or restart the game.
 3. The pinned v1.7.2 release is downloaded from the author's GitHub. Both ZIP and DLL SHA-256 are checked. The DLL is kept in `%LOCALAPPDATA%\victory\mfg-unlocker`, not beside the title or in the Windows directory. No driver files are replaced.
-4. Only with DLSS Frame Generation selected is the verified DLL loaded before Streamline and the graphics device. Reflex, feature functions, device queue and maximum generated-frame checks still apply. Try 3x or 4x only after 2x is stable; the reported maximum may be lower.
+4. Only with DLSS Frame Generation selected is the verified DLL loaded before Streamline and the graphics device. Reflex, feature functions, device queue and maximum generated-frame checks still apply. Try 3x through 6x only after 2x is stable; 6x requests five generated frames per rendered one. The reported maximum may be lower. The game log records both the requested and the applied multiplier.
 5. Check the game log for `MFG Unlocker: loaded` and the DLSS Frame Generation ready/present messages. DLL loading is not proof of working FG. If download fails, see `get-mfg.log` under launcher Logs. If unstable, turn the mod off and restart. FSR 3 and native DLSS without FG remain independent choices. Do not install a second copy as a proxy DLL or in the generic mods folder.
 
 Manual install and test (PowerShell, after building victory):
@@ -328,7 +328,7 @@ $env:VICTORY_STREAMLINE_DIR = 'C:\path\to\streamline\bin\x64'
 Or use the script launcher:
 
 ```powershell
-.\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy' -SeriesS -Dlss balanced -MfgUnlocker -FrameGenFrames 2
+.\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy' -SeriesS -Dlss balanced -MfgUnlocker -FrameGenFrames 6
 ```
 
 Turn off the setting or remove the environment variable to disable loading. The cached DLL may be deleted after quitting the game. This integration has not been tested with a physical RTX 2070.
