@@ -12,8 +12,8 @@
 //    "Restart the game" and "Quit the game";
 //  - makes a desktop shortcut on the first start.
 //
-// It only starts victory.exe (beside it) with environment switches; nothing of the title is in
-// it. Settings: %LOCALAPPDATA%\foxhound\launcher.ini. Logs: %LOCALAPPDATA%\foxhound\logs.
+// It only starts nightfox-engine.exe (beside it) with environment switches; nothing of the title is in
+// it. Settings: %LOCALAPPDATA%\NightFox\launcher.ini. Logs: %LOCALAPPDATA%\NightFox\logs.
 //
 // Built by scripts\build-launcher.ps1 with the C# compiler of the .NET Framework that every
 // Windows 10/11 has (C# 5: no newer syntax here).
@@ -21,6 +21,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Globalization;
 using System.Reflection;
@@ -31,15 +32,15 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Foxhound launcher")]
-[assembly: AssemblyProduct("Foxhound")]
-[assembly: AssemblyDescription("Settings and start for the foxhound layer")]
-[assembly: AssemblyCompany("readmet3xt-lab")]
+[assembly: AssemblyTitle("NightFox launcher")]
+[assembly: AssemblyProduct("NightFox")]
+[assembly: AssemblyDescription("Settings and start for the NightFox layer")]
+[assembly: AssemblyCompany("thelittlespace")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
 [assembly: AssemblyVersion("0.8.2.0")]
 [assembly: AssemblyFileVersion("0.8.2.0")]
 
-namespace Foxhound
+namespace NightFox
 {
     // The launcher reads no keys, changes no other program's window and starts no system tools: the
     // game's own window tells it of F1 and F2 (VICTORY_LAUNCHER_KEYS) and takes its display mode itself
@@ -108,8 +109,24 @@ namespace Foxhound
     // launcher.ini: key=value lines; in a value a line break is written as \n, a backslash as two.
     class Store
     {
-        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightFox");
+        // Legacy settings are read once if the NightFox settings do not exist.
+        public static readonly string LegacyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
         public static readonly string LogDir = Path.Combine(Dir, "logs");
+
+        public static string ExistingSavePath(string name)
+        {
+            string target = Path.Combine(Dir, name);
+            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", name);
+            // Do not move or overwrite saves from an earlier fork.
+            return !Directory.Exists(target) && Directory.Exists(old) ? old : target;
+        }
+
+        public static string ReadPath(string name)
+        {
+            string target = Path.Combine(Dir, name);
+            return File.Exists(target) ? target : Path.Combine(LegacyDir, name);
+        }
         readonly Dictionary<string, string> values = new Dictionary<string, string>();
         static string File_ { get { return Path.Combine(Dir, "launcher.ini"); } }
 
@@ -118,11 +135,13 @@ namespace Foxhound
             Store s = new Store();
             try
             {
-                foreach (string line in File.ReadAllLines(File_, Encoding.UTF8))
+                string source = ReadPath("launcher.ini");
+                foreach (string line in File.ReadAllLines(source, Encoding.UTF8))
                 {
                     int eq = line.IndexOf('=');
                     if (eq > 0) s.values[line.Substring(0, eq)] = Unescape(line.Substring(eq + 1));
                 }
+                if (!File.Exists(File_)) { s.Set("shortcut_made", "0"); s.Save(); }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -171,7 +190,7 @@ namespace Foxhound
     // in its page file); past the limit allocations fail and the title stops ("Failed to allocate ...").
     // A page file whose size Windows manages grows as needed: no warning then.
     // Windows 10's own Direct3D 12 refuses the root signatures every translated shader uses (descriptor
-    // heaps indexed directly); victory.exe then loads Microsoft's newer runtime (the D3D12 Agility SDK)
+    // heaps indexed directly); nightfox-engine.exe then loads Microsoft's newer runtime (the D3D12 Agility SDK)
     // from a D3D12 folder beside it (apps\victory\src\agility.rs). `victory get-d3d12` fetches it.
     static class D3d12Check
     {
@@ -188,7 +207,7 @@ namespace Foxhound
             catch (Exception) { return false; }
         }
 
-        // True on Windows 10 while D3D12\D3D12Core.dll is not beside victory.exe.
+        // True on Windows 10 while D3D12\D3D12Core.dll is not beside nightfox-engine.exe.
         public static bool Missing(string here)
         {
             return Windows10() && !File.Exists(Path.Combine(Path.Combine(here, "D3D12"), "D3D12Core.dll"));
@@ -197,7 +216,7 @@ namespace Foxhound
         public const string Question =
             "This is Windows 10. Its own Direct3D 12 refuses the root signatures the game's translated shaders need, and the game would stop at the start.\n\n" +
             "Microsoft's newer runtime (the D3D12 Agility SDK, D3D12Core.dll) takes them. Download it now from nuget.org (about 20 MB, once)?\n\n" +
-            "It goes into the D3D12 folder beside victory.exe and is kept only when Microsoft signed it. It is Microsoft's, under Microsoft's licence (saved beside it).";
+            "It goes into the D3D12 folder beside nightfox-engine.exe and is kept only when Microsoft signed it. It is Microsoft's, under Microsoft's licence (saved beside it).";
     }
 
     static class MemoryCheck
@@ -468,7 +487,7 @@ namespace Foxhound
                             ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "5x (Multi Frame Generation, untested)", "6x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                             : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x through 6x are available on supported RTX 50 cards and experimental with MFG Unlocker on RTX 20/30; the runtime limits the count to what the driver or mod reports. " +
-                    "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside victory.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
+                    "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside nightfox-engine.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
                     "Experimental: reports of the title stopping at its first loading with DLSS on: with the 60 fps frame rate (RTX 4090, RTX 5070 Ti), and with 30 fps on a PC whose memory for programs (RAM and page file) was nearly used up (RTX 5070, issue #9)."),
                 new Opt("display", "Display", false, "fullscreen",
@@ -506,7 +525,7 @@ namespace Foxhound
                 new Opt("build", "Layer build", false, "release",
                     new string[] { "release", "diag" },
                     new string[] { "Release", "Diagnostics (slower; F2 saves the frame)" },
-                    "Diagnostics: for finding faults. Needs victory-diag.exe beside the launcher (built from the source with the diagnostics feature; not in the release). While playing, F2 saves the frame being drawn, with everything needed to look at it later, under %LOCALAPPDATA%\\foxhound\\captures (several GB each)."),
+                    "Diagnostics: for finding faults. Needs nightfox-engine-diag.exe beside the launcher (built from the source with the diagnostics feature; not in the release). While playing, F2 saves the frame being drawn, with everything needed to look at it later, under %LOCALAPPDATA%\\NightFox\\captures (several GB each)."),
                 new Opt("log", "Log", false, "full",
                     new string[] { "full", "warn" },
                     new string[] { "Full (for bug reports)", "Warnings only" },
@@ -514,7 +533,7 @@ namespace Foxhound
             };
         }
 
-        // The switch set tested on an RTX 4070 SUPER (see scripts\play-foxhound.ps1 for what each is).
+        // The switch set tested on an RTX 4070 SUPER (see scripts\play-nightfox.ps1 for what each is).
         static readonly string[] Base = {
             "VICTORY_THIN=1", "VICTORY_JOIN_PARTS=8", "VICTORY_RELAY=2", "VICTORY_RELAY_COPY=1", "VICTORY_WIDE_BACK=1",
             "VICTORY_CARD_REHASH_RUNS=1", "VICTORY_JOIN_COPIES=1", "VICTORY_CARD_STEPS=2", "VICTORY_CARD_AWAKE=1",
@@ -554,7 +573,7 @@ namespace Foxhound
 
         public static readonly string CaptureDir = Path.Combine(Store.Dir, "captures");
 
-        public static bool DiagThere() { return File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "victory-diag.exe")); }
+        public static bool DiagThere() { return File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "nightfox-engine-diag.exe")); }
 
         public static bool Diag(Store s) { return s.Get("build", "release") == "diag" && DiagThere(); }
 
@@ -565,7 +584,7 @@ namespace Foxhound
         }
 
         // Where the layer keeps its caches unless told otherwise (victory-core's default).
-        public static readonly string DefaultCacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "cache");
+        public static readonly string DefaultCacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightFox", "cache");
 
         // The cache folder chosen in the launcher, if it is still there ("": the default).
         public static string CacheDir(Store s)
@@ -676,7 +695,7 @@ namespace Foxhound
                 if (!env.ContainsKey("VICTORY_VRAM_BUDGET_MB") && card.Gb > 4) env["VICTORY_VRAM_BUDGET_MB"] = ((int)((card.Gb - 2.5) * 1024)).ToString();
             }
             env["VICTORY_LAUNCHER_KEYS"] = "1";
-            if (!File.Exists(ControlSet.FilePath)) new ControlSet().Save();
+            if (!File.Exists(ControlSet.FilePath)) ControlSet.Load().Save();
             env["VICTORY_CONTROLS_FILE"] = ControlSet.FilePath;
             if (CacheDir(s).Length > 0) env["VICTORY_CACHE_DIR"] = CacheDir(s);
             string fps = s.Get("fps", "title");
@@ -686,7 +705,7 @@ namespace Foxhound
             string profile = s.Get("profile", "1");
             if (profile == "2" || profile == "3" || profile == "4")
             {
-                env["VICTORY_DATA_DIR"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "data-profile" + profile);
+                env["VICTORY_DATA_DIR"] = Store.ExistingSavePath("data-profile" + profile);
                 env["VICTORY_GAMERTAG"] = "Player " + profile;
             }
             env["VICTORY_LOG"] = s.Get("log", "full") == "warn" ? "warn" : "info";
@@ -697,7 +716,8 @@ namespace Foxhound
                 int eq = line.IndexOf('=');
                 if (eq <= 0 || line.StartsWith("#")) continue;
                 string name = line.Substring(0, eq).Trim();
-                if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
+                if (name.StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name.Substring(9);
+                else if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
                 env[name.ToUpperInvariant()] = line.Substring(eq + 1).Trim();
             }
             return env;
@@ -915,7 +935,7 @@ namespace Foxhound
     // Display scaling (issue #38). The forms are laid out by hand in pixels of a 96-DPI screen, while their
     // fonts, given in points, grow with the display's scaling; at 150 % the text no longer fitted its places.
     // Each form's finished layout is scaled once by the display's DPI before it is shown (WinForms' own
-    // automatic scaling is off, so nothing is scaled twice). FOXHOUND_TEST_DPI=<dpi> lays the windows out as
+    // automatic scaling is off, so nothing is scaled twice). NIGHTFOX_TEST_DPI=<dpi> lays the windows out as
     // at that DPI on any screen (fonts made bigger to match), to check them without changing Windows.
     static class Scaling
     {
@@ -931,7 +951,7 @@ namespace Foxhound
         static float TestDpi()
         {
             float v;
-            string t = Environment.GetEnvironmentVariable("FOXHOUND_TEST_DPI");
+            string t = Environment.GetEnvironmentVariable("NIGHTFOX_TEST_DPI");
             return t != null && float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && v >= 72f && v <= 480f ? v : 0f;
         }
 
@@ -967,32 +987,89 @@ namespace Foxhound
 
         protected override void OnLoad(EventArgs e)
         {
-            if (!fitted) { fitted = true; Scaling.Fit(this); }
+            if (!fitted)
+            {
+                fitted = true;
+                try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
+                Scaling.Fit(this);
+            }
             base.OnLoad(e);
+        }
+    }
+
+    // Native WinForms controls remain keyboard accessible and use the same event handlers.
+    // Custom paint changes appearance only; no graphics/rendering switches are changed.
+    class NightButton : Button
+    {
+        readonly bool accent;
+        bool hover;
+        public bool Selected { get; set; }
+        public NightButton(bool accent)
+        {
+            this.accent = accent;
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            MouseEnter += delegate { hover = true; Invalidate(); };
+            MouseLeave += delegate { hover = false; Invalidate(); };
+            GotFocus += delegate { Invalidate(); };
+            LostFocus += delegate { Invalidate(); };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
+            using (GraphicsPath path = Theme.Rounded(r, 8))
+            using (LinearGradientBrush brush = new LinearGradientBrush(r,
+                !Enabled ? Theme.Panel : accent || Selected ? Color.FromArgb(52, 65, 192) : hover ? Theme.Hover : Theme.Panel,
+                !Enabled ? Theme.Panel : accent || Selected ? Color.FromArgb(116, 35, 185) : hover ? Theme.Hover : Theme.Panel,
+                LinearGradientMode.Horizontal))
+            using (Pen edge = new Pen(accent || Selected ? Theme.Accent : Theme.Border))
+            {
+                e.Graphics.FillPath(brush, path);
+                e.Graphics.DrawPath(edge, path);
+            }
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
+                Enabled ? Theme.Text : Theme.Dim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(r, -4, -4));
         }
     }
 
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(24, 26, 31);
-        public static readonly Color Panel = Color.FromArgb(34, 37, 44);
-        public static readonly Color Text = Color.FromArgb(232, 234, 238);
-        public static readonly Color Dim = Color.FromArgb(160, 166, 178);
-        public static readonly Color Accent = Color.FromArgb(232, 142, 48);
-        public static readonly Color Good = Color.FromArgb(120, 200, 130);
-        public static readonly Font Body = Scaling.Font("Segoe UI", 9.5f);
-        public static readonly Font Small = Scaling.Font("Segoe UI", 8.5f);
-        public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 17f);
+        public static readonly Color Back = Color.FromArgb(13, 14, 30);
+        public static readonly Color Panel = Color.FromArgb(26, 28, 54);
+        public static readonly Color Hover = Color.FromArgb(42, 37, 83);
+        public static readonly Color Border = Color.FromArgb(63, 58, 103);
+        public static readonly Color Text = Color.FromArgb(245, 242, 255);
+        public static readonly Color Dim = Color.FromArgb(172, 175, 206);
+        public static readonly Color Accent = Color.FromArgb(181, 139, 255);
+        public static readonly Color Good = Color.FromArgb(114, 226, 173);
+        public static readonly Font Body = Scaling.Font("Segoe UI", 10f);
+        public static readonly Font Small = Scaling.Font("Segoe UI", 9f);
+        public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 20f);
+
+        public static GraphicsPath Rounded(Rectangle r, int radius)
+        {
+            int d = Math.Max(1, Math.Min(radius * 2, Math.Min(r.Width, r.Height)));
+            GraphicsPath p = new GraphicsPath();
+            p.AddArc(r.Left, r.Top, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
 
         public static Button Button(string text, bool accent)
         {
-            Button b = new Button();
-            b.Text = text;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = accent ? Accent : Color.FromArgb(70, 75, 88);
-            b.BackColor = accent ? Accent : Panel;
-            b.ForeColor = accent ? Color.Black : Text;
-            b.Font = accent ? Scaling.Font("Segoe UI Semibold", 10.5f) : Body;
+            Button b = new NightButton(accent);
+            b.Text = text; b.AccessibleName = text;
+            b.BackColor = Panel; b.ForeColor = Text;
+            b.Font = accent ? Scaling.Font("Segoe UI Semibold", 11f) : Body;
             b.Height = 34;
             return b;
         }
@@ -1002,6 +1079,47 @@ namespace Foxhound
             Label l = new Label();
             l.Text = text; l.Font = font; l.ForeColor = color; l.BackColor = Color.Transparent; l.AutoSize = true;
             return l;
+        }
+
+        public static PictureBox Mark(int size)
+        {
+            PictureBox box = new PictureBox();
+            box.Size = new Size(size, size);
+            box.SizeMode = PictureBoxSizeMode.Zoom;
+            box.BackColor = Color.Transparent;
+            box.AccessibleName = "NightFox logo";
+            try
+            {
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("NightFox.Icon"))
+                    if (stream != null)
+                        using (Image image = Image.FromStream(stream)) box.Image = new Bitmap(image);
+            }
+            catch (Exception) { }
+            box.Disposed += delegate { if (box.Image != null) box.Image.Dispose(); };
+            return box;
+        }
+
+        public static Panel Banner(string title, string subtitle, string detail, int width)
+        {
+            Panel p = new Panel();
+            p.Size = new Size(width, 92);
+            p.BackColor = Panel;
+            p.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                Rectangle bounds = p.ClientRectangle;
+                if (bounds.Width < 2 || bounds.Height < 2) return;
+                using (LinearGradientBrush gradient = new LinearGradientBrush(bounds,
+                    Color.FromArgb(21, 33, 75), Color.FromArgb(51, 24, 83), LinearGradientMode.Horizontal))
+                    e.Graphics.FillRectangle(gradient, bounds);
+                using (Pen line = new Pen(Border)) e.Graphics.DrawRectangle(line, 0, 0, bounds.Width - 1, bounds.Height - 1);
+            };
+            PictureBox mark = Mark(64); mark.Location = new Point(14, 14);
+            Label head = Label(title, Head, Text); head.Location = new Point(94, 9);
+            Label sub = Label(subtitle, Small, Dim); sub.Location = new Point(96, 43);
+            Label info = Label(detail, Small, Accent); info.Location = new Point(96, 65);
+            info.AutoSize = false; info.Size = new Size(width - 110, 22); info.AutoEllipsis = true;
+            p.Controls.AddRange(new Control[] { mark, head, sub, info });
+            return p;
         }
     }
 
@@ -1023,38 +1141,76 @@ namespace Foxhound
             options = Settings.Options(card);
             BackColor = Theme.Back;
             Width = width;
-            int y = 0, labelWidth = 130, tagWidth = menu ? 96 : 0;
+            // Compact tabbed settings, shared by launcher and F1. The original options,
+            // persistence and restart semantics are unchanged.
+            string[] headings = { "Graphics & MFG", "Performance", "System" };
+            Panel[] pages = new Panel[3];
+            NightButton[] tabs = new NightButton[3];
+            int[] rows = new int[3];
+            int labelWidth = 146, tagWidth = menu ? 102 : 0;
+            for (int i = 0; i < pages.Length; i++)
+            {
+                int index = i;
+                Panel page = new Panel();
+                page.Location = new Point(0, 46); page.Width = width;
+                page.BackColor = Theme.Back;
+                pages[i] = page;
+                NightButton tab = (NightButton)Theme.Button(headings[i], false);
+                tab.Location = new Point(i * (width / 3), 0);
+                tab.Size = new Size(width / 3 - 6, 36);
+                tab.Click += delegate {
+                    for (int j = 0; j < pages.Length; j++)
+                    {
+                        pages[j].Visible = j == index; tabs[j].Selected = j == index; tabs[j].Invalidate();
+                    }
+                };
+                tabs[i] = tab;
+                Controls.Add(page); Controls.Add(tab);
+            }
             foreach (Opt o in options)
             {
+                int group = o.Key == "resolution" || o.Key == "dlss" || o.Key == "mfg_unlocker" || o.Key == "framegen" || o.Key == "display" ? 0
+                    : o.Key == "vram" || o.Key == "textures" || o.Key == "water" || o.Key == "ambient" || o.Key == "fps" ? 1 : 2;
+                Panel page = pages[group];
+                int y = rows[group]++ * 39 + 5;
                 Label l = Theme.Label(o.Label, Theme.Body, Theme.Text);
-                l.Location = new Point(0, y + 5);
-                Controls.Add(l);
+                l.Location = new Point(8, y + 5);
+                page.Controls.Add(l);
                 ComboBox c = new ComboBox();
                 c.DropDownStyle = ComboBoxStyle.DropDownList;
                 c.FlatStyle = FlatStyle.Flat;
                 c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; c.Font = Theme.Body;
                 c.Location = new Point(labelWidth, y);
-                c.Width = width - labelWidth - tagWidth - (menu ? 10 : 0);
+                c.Width = width - labelWidth - tagWidth - 10;
                 c.Items.AddRange(o.Names);
                 c.Tag = o;
+                c.AccessibleName = o.Label;
                 c.SelectedIndexChanged += OnPick;
                 c.Enter += delegate(object sender, EventArgs e) { ShowHint((Opt)((ComboBox)sender).Tag); };
-                Controls.Add(c);
+                page.Controls.Add(c);
                 boxes[o.Key] = c;
                 if (menu)
                 {
                     Label tag = Theme.Label(o.Live ? "at once" : "after restart", Theme.Small, o.Live ? Theme.Good : Theme.Accent);
                     tag.Location = new Point(width - tagWidth, y + 6);
-                    Controls.Add(tag);
+                    page.Controls.Add(tag);
                 }
-                y += 32;
+            }
+            int rowsHeight = Math.Max(rows[0], Math.Max(rows[1], rows[2])) * 39 + 10;
+            for (int i = 0; i < pages.Length; i++)
+            {
+                pages[i].Height = rowsHeight;
+                pages[i].Visible = i == 0;
+                tabs[i].Selected = i == 0;
             }
             Hint = new Label();
-            Hint.Font = Theme.Small; Hint.ForeColor = Theme.Dim; Hint.BackColor = Theme.Back;
-            Hint.Location = new Point(0, y + 4);
-            Hint.Size = new Size(width, 64);
+            Hint.Font = Theme.Small; Hint.ForeColor = Theme.Dim; Hint.BackColor = Theme.Panel;
+            Hint.Padding = new Padding(9);
+            Hint.Location = new Point(0, 46 + rowsHeight + 4);
+            Hint.Size = new Size(width, 76);
+            Hint.Text = "Choose a setting to see details. MFG Unlocker is optional; changes take effect after restart.";
             Controls.Add(Hint);
-            Height = y + 72;
+            Height = Hint.Bottom + 8;
             Fill();
             foreach (Opt o in options) atStart[o.Key] = store.Get(o.Key, o.Otherwise);
         }
@@ -1144,15 +1300,17 @@ namespace Foxhound
 
         public LoadingForm()
         {
-            Text = "Foxhound";
+            Text = "NightFox";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(560, 236);
-            Label head = Theme.Label("Getting ready", Theme.Head, Theme.Text);
-            head.Location = new Point(24, 18);
+            PictureBox mark = Theme.Mark(42); mark.Location = new Point(24, 14);
+            Label head = Theme.Label("NightFox  /  Getting ready", Theme.Head, Theme.Text);
+            head.Location = new Point(76, 15);
+            Controls.Add(mark);
             stage = Theme.Label("", Theme.Body, Theme.Text);
             stage.Location = new Point(26, 66);
             bar = new ProgressBar();
@@ -1189,7 +1347,7 @@ namespace Foxhound
     }
 
     // The settings while playing (F1).
-    // The keyboard and mouse controls: %LOCALAPPDATA%\foxhound\controls.txt. The game reads it
+    // The keyboard and mouse controls: %LOCALAPPDATA%\NightFox\controls.txt. The game reads it
     // (VICTORY_CONTROLS_FILE) when it starts and again within half a second of every change.
     // Lines "<function> <key> <key>" (virtual keys in hex, 0 for none), "mouse 0|1",
     // "sensitivity <x>", "invert_y 0|1", "deadzone <x>". A gamepad works beside them.
@@ -1230,10 +1388,11 @@ namespace Foxhound
         public static ControlSet Load()
         {
             ControlSet c = new ControlSet();
-            if (!File.Exists(FilePath)) return c;
+            string source = Store.ReadPath("controls.txt");
+            if (!File.Exists(source)) return c;
             try
             {
-                foreach (string line in File.ReadAllLines(FilePath))
+                foreach (string line in File.ReadAllLines(source))
                 {
                     string[] w = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                     if (w.Length < 2) continue;
@@ -1322,7 +1481,7 @@ namespace Foxhound
 
         public ControlsForm(bool overGame)
         {
-            Text = "Foxhound controls";
+            Text = "NightFox controls";
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             ShowInTaskbar = false; TopMost = overGame; KeyPreview = true;
             StartPosition = FormStartPosition.CenterParent;
@@ -1444,7 +1603,7 @@ namespace Foxhound
 
         public MenuForm(Store store, Card card)
         {
-            Text = "Foxhound settings";
+            Text = "NightFox settings";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
@@ -1452,18 +1611,18 @@ namespace Foxhound
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(680, 520);
             Padding = new Padding(1);
-            Label head = Theme.Label("Settings", Theme.Head, Theme.Text);
-            head.Location = new Point(28, 20);
-            Label note = Theme.Label("F1 or Esc: back to the game. The game keeps running behind this menu.", Theme.Small, Theme.Dim);
-            note.Location = new Point(30, 58);
+            Panel head = Theme.Banner("NightFox settings", "F1 or Esc: return to the game", "Settings are saved automatically", 624);
+            head.Location = new Point(28, 16);
+            Label note = Theme.Label("The game keeps running behind this menu.", Theme.Small, Theme.Dim);
+            note.Location = new Point(30, 116);
             panel = new OptionsPanel(store, card, true, 624);
-            panel.Location = new Point(28, 88);
+            panel.Location = new Point(28, 143);
             panel.Changed += delegate(Opt o) { Count(); if (Changed != null) Changed(o); };
             waiting = Theme.Label("", Theme.Small, Theme.Accent);
-            waiting.Location = new Point(30, 88 + panel.Height + 2);
+            waiting.Location = new Point(30, 143 + panel.Height + 2);
             Label other = Theme.Label("Game folder, Streamline folder and further switches: in the launcher window, after quitting.", Theme.Small, Theme.Dim);
-            other.Location = new Point(30, 88 + panel.Height + 22);
-            int by = 88 + panel.Height + 52;
+            other.Location = new Point(30, 143 + panel.Height + 22);
+            int by = 143 + panel.Height + 52;
             Button back = Theme.Button("Back to the game", true);
             back.Location = new Point(28, by); back.Width = 160;
             Button keys = Theme.Button("Controls", false);
@@ -1494,7 +1653,7 @@ namespace Foxhound
 
         bool Ask(string text)
         {
-            return MessageBox.Show(this, text, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            return MessageBox.Show(this, text, "NightFox", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         void Count()
@@ -1526,7 +1685,7 @@ namespace Foxhound
         IntPtr window = IntPtr.Zero;
         bool quitting;
 
-        string Victory { get { return Path.Combine(here, Settings.Diag(store) ? "victory-diag.exe" : "victory.exe"); } }
+        string Victory { get { return Path.Combine(here, Settings.Diag(store) ? "nightfox-engine-diag.exe" : "nightfox-engine.exe"); } }
 
         readonly bool playAtOnce;
         readonly bool prepareOnly;
@@ -1548,18 +1707,19 @@ namespace Foxhound
                     if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
                 }
             }
-            Text = "Foxhound";
+            Text = "NightFox";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
-            const int w = 600, x = 28;
-            Label head = Theme.Label("Foxhound", Theme.Head, Theme.Text);
+            const int w = 760, x = 28;
+            string gpu = string.IsNullOrEmpty(card.Name) ? "GPU not detected" : card.Name + (card.Gb > 0 ? string.Format("  |  {0:0.#} GB VRAM", card.Gb) : "");
+            Panel head = Theme.Banner("NightFox", "Windows compatibility layer  |  DLSS and MFG", gpu, w);
             head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Runs your own copy of the title. No game files are included.", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x + 2, 56);
-            int y = 88;
+            Label sub = Theme.Label("GAME & SDK  /  Your own copy of the title", Theme.Small, Theme.Dim);
+            sub.Location = new Point(x, 123);
+            int y = 148;
             gameBox = PathRow("Game folder", x, y, w, PickGame);
             y += 34;
             streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
@@ -1587,30 +1747,33 @@ namespace Foxhound
             status.Location = new Point(x, y); status.Size = new Size(w, 34);
             y += 38;
             Button play = Theme.Button("Play", true);
-            play.Location = new Point(x, y); play.Size = new Size(200, 40);
+            play.Location = new Point(x, y); play.Size = new Size(280, 42);
             Button keys = Theme.Button("Controls", false);
-            keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
+            keys.Location = new Point(x + 292, y + 4); keys.Width = 110;
             keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
             play.Click += delegate { Play(); };
             Button shortcut = Theme.Button("Desktop shortcut", false);
-            shortcut.Location = new Point(x + 324, y + 3); shortcut.Width = 128;
+            shortcut.Location = new Point(x + 414, y + 4); shortcut.Width = 136;
             shortcut.Click += delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; };
             Button logs = Theme.Button("Logs", false);
-            logs.Location = new Point(x + 460, y + 3); logs.Width = 64;
+            logs.Location = new Point(x + 562, y + 4); logs.Width = 86;
             logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
             Button quit = Theme.Button("Close", false);
-            quit.Location = new Point(x + 532, y + 3); quit.Width = 68;
+            quit.Location = new Point(x + 660, y + 4); quit.Width = 100;
             quit.Click += delegate { Close(); };
             // Looks at the card, the monitor, the RAM and the processor, and sets the lists (after asking).
             Button recommend = Theme.Button("Recommended settings", false);
-            recommend.Location = new Point(x + w - 176, 22); recommend.Size = new Size(176, 30);
+            recommend.Location = new Point(x + w - 198, 117); recommend.Size = new Size(198, 29);
             recommend.Enter += delegate { panel.Hint.Text = "Checks this PC (graphics card and its memory, monitor resolution and refresh rate, RAM, processor threads, Windows' GPU scheduling) and proposes the settings for the highest frame rate that keeps the picture. Nothing changes before you agree."; };
             recommend.Click += delegate
             {
                 if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
             };
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
-            ClientSize = new Size(w + 2 * x, y + 62);
+            // Compact footer, real build metadata and upstream attribution.
+            Label footer = Theme.Label("NightFox " + Application.ProductVersion + "  |  GPL-3.0-or-later  |  Independent Foxhound fork", Theme.Small, Theme.Dim);
+            footer.Location = new Point(x, y + 53);
+            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit, footer });
+            ClientSize = new Size(w + 2 * x, y + 80);
             AcceptButton = play;
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
@@ -1654,13 +1817,13 @@ namespace Foxhound
         {
             if (!File.Exists(Victory))
             {
-                status.Text = "victory.exe is not beside this launcher. Keep the files of the release together.";
+                status.Text = "nightfox-engine.exe is not beside this launcher. Keep the files of the release together.";
                 return;
             }
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe))
             {
-                MessageBox.Show(this, "Welcome.\n\nChoose the folder that holds your own copy of the title (the folder with its .exe). It is asked once.", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Welcome.\n\nChoose the folder that holds your own copy of the title (the folder with its .exe). It is asked once.", "NightFox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 PickGame();
             }
             if (store.Get("shortcut_made", "0") != "1" && File.Exists(store.Get("game_exe", "")))
@@ -1700,7 +1863,7 @@ namespace Foxhound
                         status.Text = "";
                         return;
                     }
-                    if (MessageBox.Show(this, "The title's executable was not found in\n" + d.SelectedPath + "\n(nor one folder below). Choose another folder?", "Foxhound", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
+                    if (MessageBox.Show(this, "The title's executable was not found in\n" + d.SelectedPath + "\n(nor one folder below). Choose another folder?", "NightFox", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
                 }
             }
         }
@@ -1727,7 +1890,7 @@ namespace Foxhound
 
         void FindStreamline()
         {
-            foreach (string guess in new string[] { Environment.GetEnvironmentVariable("VICTORY_STREAMLINE_DIR"), Path.Combine(here, "streamline") })
+            foreach (string guess in new string[] { Environment.GetEnvironmentVariable("NIGHTFOX_STREAMLINE_DIR"), Environment.GetEnvironmentVariable("VICTORY_STREAMLINE_DIR"), Path.Combine(here, "streamline") })
             {
                 if (string.IsNullOrEmpty(guess) || !Directory.Exists(guess)) continue;
                 string found = InterposerFolder(guess, 3);
@@ -1741,7 +1904,7 @@ namespace Foxhound
         {
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                d.Description = "A folder for Foxhound's caches (translated shaders, pipelines: several GB). They are made again there on the next start (once). The old folder (" + Settings.DefaultCacheDir + " unless changed before) can then be deleted by hand. Choose the default folder to go back.";
+                d.Description = "A folder for NightFox's caches (translated shaders, pipelines: several GB). They are made again there on the next start (once). The old folder (" + Settings.DefaultCacheDir + " unless changed before) can then be deleted by hand. Choose the default folder to go back.";
                 d.ShowNewFolderButton = true;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string chosen = Path.GetFullPath(d.SelectedPath);
@@ -1762,7 +1925,7 @@ namespace Foxhound
                 string found = InterposerFolder(d.SelectedPath, 3);
                 if (found == null)
                 {
-                    MessageBox.Show(this, "No sl.interposer.dll in that folder or below it.", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, "No sl.interposer.dll in that folder or below it.", "NightFox", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 store.Set("streamline_dir", found);
@@ -1777,11 +1940,12 @@ namespace Foxhound
         {
             try
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Foxhound.lnk");
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "NightFox.lnk");
                 IShellLinkW link = (IShellLinkW)new ShellLinkObject();
                 link.SetPath(Application.ExecutablePath);
                 link.SetWorkingDirectory(here);
-                link.SetDescription("Foxhound launcher");
+                link.SetDescription("NightFox launcher");
+                link.SetIconLocation(Application.ExecutablePath, 0);
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, false);
                 return true;
             }
@@ -1795,15 +1959,15 @@ namespace Foxhound
             if (game != null || loading != null) return;
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
-            if (!File.Exists(Victory)) { status.Text = "victory.exe is not beside this launcher."; return; }
+            if (!File.Exists(Victory)) { status.Text = "nightfox-engine.exe is not beside this launcher."; return; }
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe)) { PickGame(); exe = store.Get("game_exe", ""); if (exe.Length == 0 || !File.Exists(exe)) return; }
             string memory = MemoryCheck.Warning();
-            if (memory != null && MessageBox.Show(this, memory, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (memory != null && MessageBox.Show(this, memory, "NightFox", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             bool fetchD3d12 = D3d12Check.Missing(here);
-            if (fetchD3d12 && MessageBox.Show(this, D3d12Check.Question, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (fetchD3d12 && MessageBox.Show(this, D3d12Check.Question, "NightFox", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
-                status.Text = "On Windows 10 the game needs Microsoft's Direct3D 12 runtime beside victory.exe.";
+                status.Text = "On Windows 10 the game needs Microsoft's Direct3D 12 runtime beside nightfox-engine.exe.";
                 return;
             }
             Dictionary<string, string> env = Settings.Environment_(store, card);
@@ -1884,13 +2048,13 @@ namespace Foxhound
                     // The supported build has 25,758 (before a first pass has counted them here).
                     if (total == 0) total = 25758;
                     int last = 0;
-                    Stage("Translating the title's shaders", "Once per version of Foxhound and set of switches: a few minutes.", -1, 0);
+                    Stage("Translating the title's shaders", "Once per version of NightFox and set of switches: a few minutes.", -1, 0);
                     int code = RunTool("shaders \"" + Path.GetDirectoryName(exe) + "\"", toolEnv, prepLog, delegate(string line)
                     {
                         Match m = Regex.Match(line, @"^(\d+) shaders in the cache");
                         if (!m.Success) return;
                         last = int.Parse(m.Groups[1].Value);
-                        Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of Foxhound and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
+                        Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of NightFox and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
                     });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (code != 0) { Ui(delegate { BackToLauncher("The shaders could not be translated (see prepare.log under Logs). Is the game folder right?"); }); return; }
@@ -1898,7 +2062,7 @@ namespace Foxhound
                     if (last > 0) { int t = last; Ui(delegate { store.Set("shader_total", t.ToString()); store.Save(); }); }
                 }
                 began = DateTime.Now;
-                Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of Foxhound or of the graphics driver.", -1, 0);
+                Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of NightFox or of the graphics driver.", -1, 0);
                 int known = -1;
                 Ui(delegate { if (loading != null) loading.CanSkip(true); });
                 RunTool("warm", toolEnv, prepLog, delegate(string line)
@@ -1943,7 +2107,7 @@ namespace Foxhound
             // Switches left over in this session do not reach the run.
             List<string> old = new List<string>();
             foreach (System.Collections.DictionaryEntry e in i.EnvironmentVariables)
-                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
+                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
             foreach (string k in old) i.EnvironmentVariables.Remove(k);
             foreach (KeyValuePair<string, string> p in env) i.EnvironmentVariables[p.Key] = p.Value;
             return i;
@@ -1965,7 +2129,7 @@ namespace Foxhound
                 };
                 p.OutputDataReceived += on;
                 p.ErrorDataReceived += on;
-                lock (gate) { w.WriteLine("> victory.exe " + arguments); }
+                lock (gate) { w.WriteLine("> nightfox-engine.exe " + arguments); }
                 p.Start();
                 tool = p;
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -1995,13 +2159,13 @@ namespace Foxhound
             try
             {
                 // The last 8 logs are kept.
-                string[] old = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
+                string[] old = Directory.GetFiles(Store.LogDir, "nightfox-*.log");
                 Array.Sort(old, StringComparer.Ordinal);
                 for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); } catch (IOException) { } }
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                logPath = Path.Combine(Store.LogDir, "foxhound-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                logPath = Path.Combine(Store.LogDir, "nightfox-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
                 log = new StreamWriter(logPath, false, new UTF8Encoding(false));
                 log.AutoFlush = true;
                 List<string> parts = new List<string>();
@@ -2189,11 +2353,11 @@ namespace Foxhound
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
-            using (Mutex one = new Mutex(true, "FoxhoundLauncher-7c1e", out first))
+            using (Mutex one = new Mutex(true, "NightFoxLauncher-7c1e", out first))
             {
                 if (!first)
                 {
-                    MessageBox.Show("Foxhound is running already (press F1 in the game for its settings).", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("NightFox is running already (press F1 in the game for its settings).", "NightFox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 Application.Run(new MainForm(args));
