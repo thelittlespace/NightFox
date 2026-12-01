@@ -1005,6 +1005,7 @@ namespace NightFox
         readonly bool accent;
         bool hover;
         public bool Selected { get; set; }
+        public bool LeftAligned { get; set; }
         public NightButton(bool accent)
         {
             this.accent = accent;
@@ -1024,27 +1025,29 @@ namespace NightFox
             Rectangle r = new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
             using (GraphicsPath path = Theme.Rounded(r, 8))
             using (LinearGradientBrush brush = new LinearGradientBrush(r,
-                !Enabled ? Theme.Panel : accent || Selected ? Color.FromArgb(52, 65, 192) : hover ? Theme.Hover : Theme.Panel,
-                !Enabled ? Theme.Panel : accent || Selected ? Color.FromArgb(116, 35, 185) : hover ? Theme.Hover : Theme.Panel,
+                !Enabled ? Theme.Panel : accent ? Color.FromArgb(56, 71, 186) : Selected ? Theme.Selected : hover ? Theme.Hover : Theme.Panel,
+                !Enabled ? Theme.Panel : accent ? Color.FromArgb(112, 47, 184) : Selected ? Theme.Selected : hover ? Theme.Hover : Theme.Panel,
                 LinearGradientMode.Horizontal))
             using (Pen edge = new Pen(accent || Selected ? Theme.Accent : Theme.Border))
             {
                 e.Graphics.FillPath(brush, path);
                 e.Graphics.DrawPath(edge, path);
             }
-            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
+            Rectangle text = Rectangle.Inflate(ClientRectangle, -LayoutUnits.Px(12), 0);
+            TextRenderer.DrawText(e.Graphics, Text, Font, text,
                 Enabled ? Theme.Text : Theme.Dim,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                (LeftAligned ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(r, -4, -4));
         }
     }
 
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(13, 14, 30);
-        public static readonly Color Panel = Color.FromArgb(26, 28, 54);
-        public static readonly Color Hover = Color.FromArgb(42, 37, 83);
-        public static readonly Color Border = Color.FromArgb(63, 58, 103);
+        public static readonly Color Back = Color.FromArgb(14, 15, 27);
+        public static readonly Color Panel = Color.FromArgb(26, 28, 45);
+        public static readonly Color Hover = Color.FromArgb(39, 39, 66);
+        public static readonly Color Selected = Color.FromArgb(52, 41, 83);
+        public static readonly Color Border = Color.FromArgb(58, 59, 82);
         public static readonly Color Text = Color.FromArgb(245, 242, 255);
         public static readonly Color Dim = Color.FromArgb(172, 175, 206);
         public static readonly Color Accent = Color.FromArgb(181, 139, 255);
@@ -1052,6 +1055,8 @@ namespace NightFox
         public static readonly Font Body = Scaling.Font("Segoe UI", 10f);
         public static readonly Font Small = Scaling.Font("Segoe UI", 9f);
         public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 20f);
+        public static readonly Font Section = Scaling.Font("Segoe UI Semibold", 16f);
+        public static readonly Font Strong = Scaling.Font("Segoe UI Semibold", 10.5f);
 
         public static GraphicsPath Rounded(Rectangle r, int radius)
         {
@@ -1152,7 +1157,323 @@ namespace NightFox
         }
     }
 
-    // The rows of options: a label, a list, and (in the F1 menu) when a change takes effect.
+    // The launcher and F1 menu use actual DPI-sized layout containers, not a
+    // fixed canvas scaled after the controls have already been positioned.
+    static class LayoutUnits
+    {
+        public static int Px(int n) { return (int)Math.Round(n * Scaling.Dpi / 96f); }
+        public static Padding Pad(int n) { return new Padding(Px(n)); }
+
+        public static Label Text(string text, Font font, Color color, int height)
+        {
+            Label l = Theme.Label(text, font, color);
+            l.AutoSize = false;
+            l.Height = Px(height);
+            l.UseMnemonic = false;
+            l.TextAlign = ContentAlignment.MiddleLeft;
+            return l;
+        }
+
+        public static TextBox Field(bool multiline)
+        {
+            TextBox box = new TextBox();
+            box.BackColor = Theme.Back;
+            box.ForeColor = Theme.Text;
+            box.BorderStyle = BorderStyle.FixedSingle;
+            box.Font = Theme.Body;
+            box.Multiline = multiline;
+            return box;
+        }
+
+        public static Button Button(string title, bool primary, int height)
+        {
+            Button button = Theme.Button(title, primary);
+            button.Height = Px(height);
+            return button;
+        }
+
+        public static void OpenDetails(IWin32Window owner, string title, string description)
+        {
+            using (Form dialog = new Form())
+            {
+                dialog.Text = "NightFox - " + title;
+                dialog.AutoScaleMode = AutoScaleMode.None;
+                dialog.BackColor = Theme.Back;
+                dialog.ForeColor = Theme.Text;
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.Sizable;
+                dialog.ShowInTaskbar = false;
+                Rectangle work = Screen.FromHandle(owner.Handle).WorkingArea;
+                dialog.ClientSize = new Size(Math.Max(200, Math.Min(Px(640), work.Width - Px(40))), Math.Max(160, Math.Min(Px(400), work.Height - Px(60))));
+                Panel footer = new Panel(); footer.Dock = DockStyle.Bottom; footer.Height = Px(58); footer.Padding = Pad(10);
+                Button done = Button("Close", true, 36); done.Dock = DockStyle.Right; done.Width = Px(120);
+                done.Click += delegate { dialog.Close(); }; footer.Controls.Add(done);
+                TextBox body = Field(true); body.Dock = DockStyle.Fill; body.ReadOnly = true;
+                body.ScrollBars = ScrollBars.Vertical; body.Text = description.Replace("\n", "\r\n");
+                body.Margin = Pad(12); body.AccessibleName = title + " details";
+                Panel content = new Panel(); content.Dock = DockStyle.Fill; content.Padding = Pad(14); content.Controls.Add(body);
+                dialog.Controls.Add(content); dialog.Controls.Add(footer);
+                dialog.AcceptButton = done; dialog.CancelButton = done;
+                dialog.ShowDialog(owner);
+            }
+        }
+    }
+
+    class ResponsiveForm : Form
+    {
+        protected ResponsiveForm()
+        {
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Theme.Back;
+            ForeColor = Theme.Text;
+            Font = Theme.Body;
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
+        }
+
+        // Fit to the real working area, including at 125/150/200% DPI. Content
+        // scrolls independently; neither the navigation nor action footer moves.
+        protected void PreferredWindow(int width, int height, int minWidth, int minHeight)
+        {
+            ClientSize = new Size(LayoutUnits.Px(width), LayoutUnits.Px(height));
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            int chromeW = Width - ClientSize.Width, chromeH = Height - ClientSize.Height;
+            MinimumSize = new Size(Math.Min(LayoutUnits.Px(minWidth) + chromeW, work.Width),
+                Math.Min(LayoutUnits.Px(minHeight) + chromeH, work.Height));
+            Size = new Size(Math.Min(Width, work.Width), Math.Min(Height, work.Height));
+        }
+
+        public void FitWindow(Rectangle work)
+        {
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, work.Width), Math.Min(MinimumSize.Height, work.Height));
+            Size = new Size(Math.Min(Width, work.Width), Math.Min(Height, work.Height));
+        }
+    }
+
+    // One independently scrolling page. Keep a little width in reserve for the
+    // scrollbar so showing it never makes the cards oscillate or overlap.
+    class LauncherPage : FlowLayoutPanel
+    {
+        bool sizing;
+        public LauncherPage()
+        {
+            Dock = DockStyle.Fill;
+            AutoScroll = true;
+            FlowDirection = FlowDirection.TopDown;
+            WrapContents = false;
+            BackColor = Theme.Back;
+            Padding = LayoutUnits.Pad(18);
+        }
+
+        public void AddBlock(Control block)
+        {
+            block.Margin = new Padding(0, 0, 0, LayoutUnits.Px(10));
+            block.Width = AvailableWidth();
+            Controls.Add(block);
+        }
+
+        int AvailableWidth()
+        {
+            return Math.Max(LayoutUnits.Px(180), ClientSize.Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - LayoutUnits.Px(4));
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (sizing || Controls == null) return;
+            sizing = true;
+            SuspendLayout();
+            try { foreach (Control c in Controls) c.Width = AvailableWidth(); }
+            finally { ResumeLayout(true); sizing = false; }
+        }
+
+        public void Heading(string title, string subtitle)
+        {
+            Label heading = LayoutUnits.Text(title, Theme.Section, Theme.Text, 30);
+            AddBlock(heading);
+            Label desc = LayoutUnits.Text(subtitle, Theme.Body, Theme.Dim, 44);
+            AddBlock(desc);
+        }
+
+        public void Note(string message)
+        {
+            Label note = LayoutUnits.Text(message, Theme.Small, Theme.Accent, 52);
+            note.BackColor = Theme.Panel; note.Padding = LayoutUnits.Pad(10);
+            AddBlock(note);
+        }
+    }
+
+    // A card with two columns at normal widths and a vertical layout on small
+    // displays. The native combo retains keyboard access and dropdown behavior.
+    class OptionCard : Panel
+    {
+        readonly Label title, description;
+        readonly LinkLabel details;
+        public readonly ComboBox Choice;
+        bool layingOut;
+
+        public OptionCard(Opt o, string note, bool inGame, string[] choices, Action showDetails)
+        {
+            BackColor = Theme.Panel;
+            title = LayoutUnits.Text(o.Label, Theme.Strong, Theme.Text, 25);
+            description = LayoutUnits.Text(note + (inGame ? (o.Live ? "  |  Live" : "  |  Restart required") : ""), Theme.Small, Theme.Dim, 38);
+            description.TextAlign = ContentAlignment.TopLeft;
+            Choice = new ComboBox();
+            Choice.DropDownStyle = ComboBoxStyle.DropDownList;
+            Choice.FlatStyle = FlatStyle.Flat;
+            Choice.Font = Theme.Body;
+            Choice.BackColor = Theme.Back;
+            Choice.ForeColor = Theme.Text;
+            Choice.AccessibleName = o.Label;
+            Choice.MaxDropDownItems = 12;
+            Choice.Items.AddRange(choices);
+            Choice.Tag = o;
+            Choice.DropDown += delegate
+            {
+                int width = Choice.Width;
+                foreach (string text in choices) width = Math.Max(width, TextRenderer.MeasureText(text, Choice.Font).Width + LayoutUnits.Px(38));
+                Choice.DropDownWidth = width;
+            };
+            details = new LinkLabel();
+            details.Text = "Details";
+            details.AccessibleName = "Details for " + o.Label;
+            details.Font = Theme.Small; details.LinkColor = Theme.Accent; details.ActiveLinkColor = Theme.Text; details.VisitedLinkColor = Theme.Accent;
+            details.AutoSize = false;
+            details.TextAlign = ContentAlignment.MiddleRight;
+            details.LinkClicked += delegate { showDetails(); };
+            Controls.AddRange(new Control[] { title, description, Choice, details });
+            Height = LayoutUnits.Px(94);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (title == null || layingOut) return;
+            layingOut = true;
+            try
+            {
+                int pad = LayoutUnits.Px(13), usable = Math.Max(1, ClientSize.Width - 2 * pad);
+                bool stacked = usable < LayoutUnits.Px(460);
+                int left = stacked ? usable : (int)(usable * 0.53);
+                int rightX = stacked ? pad : pad + left + LayoutUnits.Px(12);
+                int rightW = stacked ? usable : Math.Max(1, ClientSize.Width - pad - rightX);
+                title.SetBounds(pad, LayoutUnits.Px(9), left, LayoutUnits.Px(25));
+                description.SetBounds(pad, LayoutUnits.Px(37), left, LayoutUnits.Px(stacked ? 42 : 46));
+                Choice.Location = new Point(rightX, LayoutUnits.Px(stacked ? 81 : 18));
+                Choice.Width = rightW;
+                details.SetBounds(rightX, Choice.Bottom + LayoutUnits.Px(4), rightW, LayoutUnits.Px(25));
+                Height = Math.Max(LayoutUnits.Px(stacked ? 146 : 94), details.Bottom + LayoutUnits.Px(7));
+            }
+            finally { layingOut = false; }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (Pen p = new Pen(Theme.Border)) e.Graphics.DrawRectangle(p, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));
+        }
+    }
+
+    // A header, navigation rail, content area and fixed action bar. Docking is
+    // handled by a table, so the shell is resizable without rebuilding settings.
+    class LauncherShell : TableLayoutPanel
+    {
+        readonly FlowLayoutPanel navigation;
+        readonly List<NightButton> navButtons = new List<NightButton>();
+        readonly List<int> navIds = new List<int>();
+        public readonly Panel Workspace = new Panel();
+        public readonly TableLayoutPanel Footer = new TableLayoutPanel();
+        readonly int rail;
+        public event Action<int> Navigate;
+
+        public LauncherShell(string title, string subtitle, bool inGame)
+        {
+            rail = LayoutUnits.Px(inGame ? 166 : 206);
+            Dock = DockStyle.Fill; Margin = new Padding(0); Padding = new Padding(0);
+            BackColor = Theme.Back;
+            ColumnCount = 2; RowCount = 3;
+            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, rail));
+            ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(78)));
+            RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(inGame ? 110 : 84)));
+
+            Panel header = new Panel(); header.Dock = DockStyle.Fill; header.Margin = new Padding(0); header.BackColor = Color.FromArgb(19, 20, 38);
+            PictureBox logo = Theme.Mark(LayoutUnits.Px(48)); logo.Location = new Point(LayoutUnits.Px(16), LayoutUnits.Px(15));
+            Label name = LayoutUnits.Text(title, Theme.Head, Theme.Text, 32); name.Location = new Point(LayoutUnits.Px(76), LayoutUnits.Px(7));
+            Label sub = LayoutUnits.Text(subtitle, Theme.Small, Theme.Dim, 23); sub.Location = new Point(LayoutUnits.Px(78), LayoutUnits.Px(43)); sub.AutoEllipsis = true;
+            header.Controls.AddRange(new Control[] { logo, name, sub });
+            header.Resize += delegate { int w = Math.Max(1, header.ClientSize.Width - LayoutUnits.Px(92)); name.Width = w; sub.Width = w; };
+            name.Width = sub.Width = LayoutUnits.Px(500);
+            Controls.Add(header, 0, 0); SetColumnSpan(header, 2);
+
+            navigation = new FlowLayoutPanel();
+            navigation.Dock = DockStyle.Fill; navigation.Margin = new Padding(0);
+            navigation.BackColor = Color.FromArgb(20, 22, 38);
+            navigation.FlowDirection = FlowDirection.TopDown; navigation.WrapContents = false; navigation.AutoScroll = true;
+            navigation.Padding = LayoutUnits.Pad(10);
+            Controls.Add(navigation, 0, 1);
+            Workspace.Dock = DockStyle.Fill; Workspace.Margin = new Padding(0); Workspace.BackColor = Theme.Back;
+            Controls.Add(Workspace, 1, 1);
+
+            Footer.Dock = DockStyle.Fill; Footer.Margin = new Padding(0); Footer.Padding = LayoutUnits.Pad(12);
+            Footer.BackColor = Color.FromArgb(19, 20, 38);
+            Controls.Add(Footer, 0, 2); SetColumnSpan(Footer, 2);
+            SizeChanged += delegate
+            {
+                ColumnStyles[0].Width = Math.Min(rail, Math.Max(LayoutUnits.Px(112), ClientSize.Width / 3));
+                ResizeNav();
+            };
+            navigation.SizeChanged += delegate { ResizeNav(); };
+        }
+
+        int NavWidth()
+        {
+            return Math.Max(LayoutUnits.Px(76), navigation.ClientSize.Width - navigation.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
+        }
+
+        void ResizeNav()
+        {
+            if (navigation == null) return;
+            foreach (Control c in navigation.Controls) c.Width = NavWidth();
+        }
+
+        public void Caption(string label)
+        {
+            Label l = LayoutUnits.Text(label, Theme.Small, Theme.Dim, 27);
+            l.Padding = new Padding(LayoutUnits.Px(10), 0, 0, 0);
+            l.Width = NavWidth(); l.Margin = new Padding(0, LayoutUnits.Px(5), 0, 0);
+            navigation.Controls.Add(l);
+        }
+
+        public void Page(int id, string name)
+        {
+            NightButton b = (NightButton)LayoutUnits.Button(name, false, 40);
+            b.LeftAligned = true;
+            b.Width = NavWidth(); b.Margin = new Padding(0, 0, 0, LayoutUnits.Px(5));
+            b.Click += delegate { if (Navigate != null) Navigate(id); };
+            navButtons.Add(b); navIds.Add(id); navigation.Controls.Add(b);
+        }
+
+        public void Action(string name, Action action)
+        {
+            NightButton b = (NightButton)LayoutUnits.Button(name, false, 35);
+            b.LeftAligned = true; b.Width = NavWidth(); b.Margin = new Padding(0, 0, 0, LayoutUnits.Px(5));
+            b.Click += delegate { action(); };
+            navigation.Controls.Add(b);
+        }
+
+        public void Select(int id)
+        {
+            for (int i = 0; i < navButtons.Count; i++)
+            {
+                navButtons[i].Selected = navIds[i] == id;
+                navButtons[i].AccessibleDescription = navButtons[i].Selected ? "Current page" : "Open page";
+                navButtons[i].Invalidate();
+            }
+        }
+    }
+
+    // Shared graphics options; the existing values and save handlers stay unchanged.
     class OptionsPanel : Panel
     {
         readonly Store store;
@@ -1161,87 +1482,128 @@ namespace NightFox
         readonly Dictionary<string, ComboBox> boxes = new Dictionary<string, ComboBox>();
         readonly Dictionary<string, string> atStart = new Dictionary<string, string>();
         bool filling;
-        public Label Hint;
+        readonly LauncherPage[] pages = new LauncherPage[4];
         public event Action<Opt> Changed;
+        public event Action Refreshed;
 
-        public OptionsPanel(Store store, Card card, bool menu, int width)
+        public const int Graphics = 0, FrameGeneration = 1, Performance = 2, System = 3;
+        public static readonly string[] Titles = { "Graphics", "Frame generation", "Performance", "System" };
+        static readonly string[] Subtitles = {
+            "Choose the output resolution, display mode and DLSS upscaling.",
+            "Set the generated-frame multiplier and optional legacy RTX unlocker.",
+            "Balance rendering speed, video memory and image quality.",
+            "Select a player profile, process priority and diagnostic logging."
+        };
+
+        // Keep the entire inherited option set. Only presentation/order changes.
+        public static int SectionOf(string key)
+        {
+            switch (key)
+            {
+                case "resolution": case "display": case "dlss": return Graphics;
+                case "mfg_unlocker": case "framegen": return FrameGeneration;
+                case "fps": case "vram": case "textures": case "water": case "ambient": return Performance;
+                default: return System;
+            }
+        }
+
+        static string Note(string key)
+        {
+            switch (key)
+            {
+                case "resolution": return "Output size and console profile.";
+                case "display": return "Fullscreen, borderless or windowed.";
+                case "dlss": return "Upscale a smaller render on NVIDIA RTX.";
+                case "mfg_unlocker": return "Optional third-party mod for GeForce RTX 20/30.";
+                case "framegen": return "Select DLSS MFG, FSR 3 or Lossless Scaling.";
+                case "fps": return "Base rendering rate, before generated frames.";
+                case "vram": return "Video memory budget.";
+                case "textures": return "Texture detail and memory use.";
+                case "water": return "Water lighting and performance trade-off.";
+                case "ambient": return "Brightness of indirect lighting.";
+                case "profile": return "Separate saves and game settings.";
+                case "priority": return "Windows process scheduling.";
+                case "build": return "Release or optional diagnostics engine.";
+                case "log": return "Amount of diagnostic information written.";
+                default: return "";
+            }
+        }
+
+        public static string ChoiceName(Opt o, int i)
+        {
+            string v = o.Values[i];
+            if (o.Key == "framegen")
+            {
+                if (v == "0") return "Off";
+                if (v == "1") return "2x - DLSS";
+                if (v == "fsr") return "2x - AMD FSR 3";
+                if (v == "lossless") return "Lossless Scaling (external)";
+                return v + "x - MFG (experimental)";
+            }
+            if (o.Key == "mfg_unlocker") return v == "1" ? "On" : "Off";
+            if (o.Key == "resolution")
+            {
+                if (v == "1080") return "1080p - Series S";
+                if (v == "1440") return "1440p - Series X";
+                if (v == "3440") return "3440 x 1440 - Ultrawide";
+                if (v == "4k") return "4K - Series X";
+            }
+            if (o.Key == "vram" && v == "auto") return "Auto (Windows budget)";
+            if (o.Key == "fps") return v == "title" ? "30 FPS (native)" : v + " FPS (experimental)";
+            return o.Names[i];
+        }
+
+        public OptionsPanel(Store store, Card card, bool menu)
         {
             this.store = store; this.card = card;
             options = Settings.Options(card);
+            Dock = DockStyle.Fill;
             BackColor = Theme.Back;
-            Width = width;
-            // Compact tabbed settings, shared by launcher and F1. The original options,
-            // persistence and restart semantics are unchanged.
-            string[] headings = { "Graphics & MFG", "Performance", "System" };
-            Panel[] pages = new Panel[3];
-            NightButton[] tabs = new NightButton[3];
-            int[] rows = new int[3];
-            int labelWidth = 146, tagWidth = menu ? 102 : 0;
             for (int i = 0; i < pages.Length; i++)
             {
-                int index = i;
-                Panel page = new Panel();
-                page.Location = new Point(0, 46); page.Width = width;
-                page.BackColor = Theme.Back;
+                LauncherPage page = new LauncherPage();
+                page.Heading(Titles[i], Subtitles[i]);
+                if (i == FrameGeneration)
+                    page.Note(card.LegacyRtx ? "Legacy RTX detected. MFG needs DLSS, Streamline and HAGS. In the mod menu (Backspace), choose Follow game." :
+                        "Available choices depend on your GPU. Multipliers are requests, not a guarantee of generated output.");
                 pages[i] = page;
-                NightButton tab = (NightButton)Theme.Button(headings[i], false);
-                tab.Location = new Point(i * (width / 3), 0);
-                tab.Size = new Size(width / 3 - 6, 36);
-                tab.Click += delegate {
-                    for (int j = 0; j < pages.Length; j++)
-                    {
-                        pages[j].Visible = j == index; tabs[j].Selected = j == index; tabs[j].Invalidate();
-                    }
-                };
-                tabs[i] = tab;
-                Controls.Add(page); Controls.Add(tab);
+                Controls.Add(page);
             }
+            // Render in a deliberate order, independent of the inherited array.
+            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
+            HashSet<string> added = new HashSet<string>();
+            foreach (string key in order)
+                foreach (Opt o in options)
+                    if (o.Key == key && added.Add(o.Key)) AddOption(o, menu);
             foreach (Opt o in options)
-            {
-                int group = o.Key == "resolution" || o.Key == "dlss" || o.Key == "mfg_unlocker" || o.Key == "framegen" || o.Key == "display" ? 0
-                    : o.Key == "vram" || o.Key == "textures" || o.Key == "water" || o.Key == "ambient" || o.Key == "fps" ? 1 : 2;
-                Panel page = pages[group];
-                int y = rows[group]++ * 39 + 5;
-                Label l = Theme.Label(o.Label, Theme.Body, Theme.Text);
-                l.Location = new Point(8, y + 5);
-                page.Controls.Add(l);
-                ComboBox c = new ComboBox();
-                c.DropDownStyle = ComboBoxStyle.DropDownList;
-                c.FlatStyle = FlatStyle.Flat;
-                c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; c.Font = Theme.Body;
-                c.Location = new Point(labelWidth, y);
-                c.Width = width - labelWidth - tagWidth - 10;
-                c.Items.AddRange(o.Names);
-                c.Tag = o;
-                c.AccessibleName = o.Label;
-                c.SelectedIndexChanged += OnPick;
-                c.Enter += delegate(object sender, EventArgs e) { ShowHint((Opt)((ComboBox)sender).Tag); };
-                page.Controls.Add(c);
-                boxes[o.Key] = c;
-                if (menu)
-                {
-                    Label tag = Theme.Label(o.Live ? "at once" : "after restart", Theme.Small, o.Live ? Theme.Good : Theme.Accent);
-                    tag.Location = new Point(width - tagWidth, y + 6);
-                    page.Controls.Add(tag);
-                }
-            }
-            int rowsHeight = Math.Max(rows[0], Math.Max(rows[1], rows[2])) * 39 + 10;
-            for (int i = 0; i < pages.Length; i++)
-            {
-                pages[i].Height = rowsHeight;
-                pages[i].Visible = i == 0;
-                tabs[i].Selected = i == 0;
-            }
-            Hint = new Label();
-            Hint.Font = Theme.Small; Hint.ForeColor = Theme.Dim; Hint.BackColor = Theme.Panel;
-            Hint.Padding = new Padding(9);
-            Hint.Location = new Point(0, 46 + rowsHeight + 4);
-            Hint.Size = new Size(width, 76);
-            Hint.Text = "Choose a setting to see details. MFG Unlocker is optional; changes take effect after restart.";
-            Controls.Add(Hint);
-            Height = Hint.Bottom + 8;
+                if (added.Add(o.Key)) AddOption(o, menu);
             Fill();
             foreach (Opt o in options) atStart[o.Key] = store.Get(o.Key, o.Otherwise);
+            ShowSection(Graphics);
+        }
+
+        void AddOption(Opt o, bool menu)
+        {
+            string[] labels = new string[o.Values.Length];
+            for (int i = 0; i < labels.Length; i++) labels[i] = ChoiceName(o, i);
+            OptionCard row = new OptionCard(o, Note(o.Key), menu, labels,
+                delegate { LayoutUnits.OpenDetails(FindForm(), o.Label, Details(o)); });
+            row.Choice.SelectedIndexChanged += OnPick;
+            boxes[o.Key] = row.Choice;
+            pages[SectionOf(o.Key)].AddBlock(row);
+        }
+
+        public void ShowSection(int section)
+        {
+            if (section < 0 || section >= pages.Length) return;
+            for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == section;
+            pages[section].BringToFront();
+        }
+
+        public bool HasOpenDropdown()
+        {
+            foreach (ComboBox c in boxes.Values) if (c.DroppedDown) return true;
+            return false;
         }
 
         // Selections from the store; lists that cannot apply are greyed.
@@ -1261,6 +1623,7 @@ namespace NightFox
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
             filling = false;
+            if (Refreshed != null) Refreshed();
         }
 
         // The options changed since this panel was made that need a restart.
@@ -1272,13 +1635,13 @@ namespace NightFox
             return n;
         }
 
-        void ShowHint(Opt o)
+        string Details(Opt o)
         {
             string more = "";
             if (o.Key == "dlss" && !Settings.DlssUsable(store, card) || o.Key == "framegen" && !Settings.DlssUsable(store, card) && store.Get("framegen", "0") != "lossless")
                 more = Settings.SeriesS(store) ? " (Not with the Series S profile.)"
                     : !card.Nvidia && card.Gb > 0 ? " (No NVIDIA card found.)" : " (Set the Streamline folder in the launcher window first.)";
-            Hint.Text = o.Hint + more;
+            return o.Hint + more;
         }
 
         void OnPick(object sender, EventArgs e)
@@ -1315,7 +1678,6 @@ namespace NightFox
             if (o.Key == "framegen" && (fgNow == "fsr" || fgNow == "lossless") && (dlssNow == "quality" || dlssNow == "dlaa")) store.Set("dlss", "balanced");
             store.Save();
             Fill();
-            ShowHint(o);
             if (Changed != null) Changed(o);
         }
     }
@@ -1623,7 +1985,7 @@ namespace NightFox
         }
     }
 
-    class MenuForm : ScaledForm
+    class MenuForm : ResponsiveForm
     {
         readonly OptionsPanel panel;
         readonly Label waiting;
@@ -1636,48 +1998,50 @@ namespace NightFox
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Theme.Back;
-            AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(680, 520);
-            Padding = new Padding(1);
-            Panel head = Theme.Banner("NightFox settings", "F1 or Esc: return to the game", "Settings are saved automatically", 624);
-            head.Location = new Point(28, 16);
-            Label note = Theme.Label("The game keeps running behind this menu.", Theme.Small, Theme.Dim);
-            note.Location = new Point(30, 116);
-            panel = new OptionsPanel(store, card, true, 624);
-            panel.Location = new Point(28, 143);
+            LauncherShell shell = new LauncherShell("NightFox settings", "F1 or Esc to return to the game", true);
+            Controls.Add(shell);
+            panel = new OptionsPanel(store, card, true);
+            shell.Workspace.Controls.Add(panel);
+            shell.Caption("SETTINGS");
+            for (int i = 0; i < OptionsPanel.Titles.Length; i++) shell.Page(i, OptionsPanel.Titles[i]);
+            shell.Navigate += delegate(int index) { panel.ShowSection(index); shell.Select(index); };
+            shell.Select(OptionsPanel.Graphics);
+            shell.Caption("TOOLS");
+            shell.Action("Controls", delegate { using (ControlsForm f = new ControlsForm(true)) f.ShowDialog(this); });
             panel.Changed += delegate(Opt o) { Count(); if (Changed != null) Changed(o); };
-            waiting = Theme.Label("", Theme.Small, Theme.Accent);
-            waiting.Location = new Point(30, 143 + panel.Height + 2);
-            Label other = Theme.Label("Game folder, Streamline folder and further switches: in the launcher window, after quitting.", Theme.Small, Theme.Dim);
-            other.Location = new Point(30, 143 + panel.Height + 22);
-            int by = 143 + panel.Height + 52;
-            Button back = Theme.Button("Back to the game", true);
-            back.Location = new Point(28, by); back.Width = 160;
-            Button keys = Theme.Button("Controls", false);
-            keys.Location = new Point(198, by); keys.Width = 130;
-            keys.Click += delegate { using (ControlsForm f = new ControlsForm(true)) f.ShowDialog(this); };
-            back.Click += delegate { if (Back != null) Back(); };
-            Button restart = Theme.Button("Restart the game", false);
-            restart.Location = new Point(338, by); restart.Width = 150;
+
+            TableLayoutPanel footer = shell.Footer;
+            footer.ColumnCount = 3; footer.RowCount = 2;
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            footer.RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(43)));
+            for (int i = 0; i < 3; i++) footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3f));
+            waiting = LayoutUnits.Text("", Theme.Small, Theme.Accent, 34);
+            waiting.Dock = DockStyle.Fill; waiting.AutoEllipsis = true;
+            footer.Controls.Add(waiting, 0, 0); footer.SetColumnSpan(waiting, 3);
+            Button back = LayoutUnits.Button("Return to game", true, 40);
+            back.Dock = DockStyle.Fill; back.Click += delegate { if (Back != null) Back(); };
+            Button restart = LayoutUnits.Button("Restart game", false, 40);
+            restart.Dock = DockStyle.Fill;
             restart.Click += delegate
             {
-                if (Ask("Restart the game now?\n\nSettings marked \"after restart\" take effect. Progress since the title's last save is lost.") && Restart != null) Restart();
+                if (Ask("Restart the game now?\n\nSettings marked \"Restart required\" take effect. Progress since the title's last save is lost.") && Restart != null) Restart();
             };
-            Button quit = Theme.Button("Quit the game", false);
-            quit.Location = new Point(498, by); quit.Width = 154;
+            Button quit = LayoutUnits.Button("Quit game", false, 40);
+            quit.Dock = DockStyle.Fill;
             quit.Click += delegate
             {
                 if (Ask("Quit the game?\n\nProgress since the title's last save is lost.") && Quit != null) Quit();
             };
-            Controls.AddRange(new Control[] { head, note, panel, waiting, other, back, keys, restart, quit });
-            ClientSize = new Size(680, by + 34 + 26);
-            KeyDown += delegate(object sender, KeyEventArgs e) { if ((e.KeyCode == Keys.Escape || e.KeyCode == Keys.F1) && Back != null) Back(); };
-            Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(Theme.Accent)) e.Graphics.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
-            };
+            footer.Controls.Add(back, 0, 1); footer.Controls.Add(restart, 1, 1); footer.Controls.Add(quit, 2, 1);
+            PreferredWindow(850, 610, 540, 390);
             Count();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if ((keyData == Keys.F1 || (keyData == Keys.Escape && !panel.HasOpenDropdown())) && Back != null)
+            { Back(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         bool Ask(string text)
@@ -1688,20 +2052,24 @@ namespace NightFox
         void Count()
         {
             int n = panel.WaitingForRestart();
-            waiting.Text = n == 0 ? "" : n == 1 ? "1 changed setting takes effect after a restart of the game." : n + " changed settings take effect after a restart of the game.";
+            waiting.Text = n == 0 ? "Settings saved. No restart pending." : n == 1 ? "1 changed setting needs a game restart." : n + " changed settings need a game restart.";
         }
 
         public void Refill() { panel.Fill(); Count(); }
     }
 
-    class MainForm : ScaledForm
+    class MainForm : ResponsiveForm
     {
         readonly Store store = Store.Load();
         readonly Card card = Card.Detect();
         readonly string here = Path.GetDirectoryName(Application.ExecutablePath);
         readonly TextBox gameBox, streamlineBox, cacheBox, extraBox;
-        readonly Label status;
+        readonly TextBox status;
+        readonly Label summary;
         readonly OptionsPanel panel;
+        readonly LauncherShell shell;
+        readonly LauncherPage setupPage, advancedPage;
+        const int Setup = 10, Advanced = 11;
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer();
 
         LoadingForm loading;
@@ -1737,77 +2105,86 @@ namespace NightFox
                 }
             }
             Text = "NightFox";
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Back;
-            AutoScaleMode = AutoScaleMode.None;
-            const int w = 760, x = 28;
             string gpu = string.IsNullOrEmpty(card.Name) ? "GPU not detected" : card.Name + (card.Gb > 0 ? string.Format("  |  {0:0.#} GB VRAM", card.Gb) : "");
-            Panel head = Theme.Banner("NightFox", "Windows compatibility layer  |  DLSS and MFG", gpu, w);
-            head.Location = new Point(x, 18);
-            Button about = Theme.Button("About", false);
-            about.Location = new Point(w - 106, 10); about.Size = new Size(96, 29);
-            about.Click += delegate { Theme.About(this); };
-            head.Controls.Add(about);
-            Label sub = Theme.Label("GAME & SDK  /  Your own copy of the title", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x, 123);
-            int y = 148;
-            gameBox = PathRow("Game folder", x, y, w, PickGame);
-            y += 34;
-            streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
-            y += 34;
-            cacheBox = PathRow("Cache folder", x, y, w, PickCache);
-            y += 42;
+            shell = new LauncherShell("NightFox", gpu + "  |  " + Application.ProductVersion, false);
+            Controls.Add(shell);
+
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
             if (!store.Has("dlss") && Settings.StreamlineDir(store).Length == 0) FindStreamline();
-            panel = new OptionsPanel(store, card, false, w);
-            panel.Location = new Point(x, y);
-            y += panel.Height + 4;
-            Label extraLabel = Theme.Label("Further switches", Theme.Body, Theme.Text);
-            extraLabel.Location = new Point(x, y + 4);
-            extraBox = new TextBox();
-            extraBox.Multiline = true; extraBox.ScrollBars = ScrollBars.Vertical;
-            extraBox.BackColor = Theme.Panel; extraBox.ForeColor = Theme.Text; extraBox.BorderStyle = BorderStyle.FixedSingle;
-            extraBox.Font = Scaling.Font("Consolas", 9f);
-            extraBox.Location = new Point(x + 130, y); extraBox.Size = new Size(w - 130, 50);
-            extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
-            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (NIGHTFOX_ and legacy VICTORY_ prefixes are accepted). The switches are described in the README and in the code where each is read. They override the lists above."; };
-            extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); };
-            y += 60;
-            status = new Label();
-            status.Font = Theme.Small; status.ForeColor = Theme.Accent;
-            status.Location = new Point(x, y); status.Size = new Size(w, 34);
-            y += 38;
-            Button play = Theme.Button("Play", true);
-            play.Location = new Point(x, y); play.Size = new Size(280, 42);
-            Button keys = Theme.Button("Controls", false);
-            keys.Location = new Point(x + 292, y + 4); keys.Width = 110;
-            keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
-            play.Click += delegate { Play(); };
-            Button shortcut = Theme.Button("Desktop shortcut", false);
-            shortcut.Location = new Point(x + 414, y + 4); shortcut.Width = 136;
-            shortcut.Click += delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; };
-            Button logs = Theme.Button("Logs", false);
-            logs.Location = new Point(x + 562, y + 4); logs.Width = 86;
-            logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
-            Button quit = Theme.Button("Close", false);
-            quit.Location = new Point(x + 660, y + 4); quit.Width = 100;
-            quit.Click += delegate { Close(); };
-            // Looks at the card, the monitor, the RAM and the processor, and sets the lists (after asking).
-            Button recommend = Theme.Button("Recommended settings", false);
-            recommend.Location = new Point(x + w - 198, 117); recommend.Size = new Size(198, 29);
-            recommend.Enter += delegate { panel.Hint.Text = "Checks this PC (graphics card and its memory, monitor resolution and refresh rate, RAM, processor threads, Windows' GPU scheduling) and proposes the settings for the highest frame rate that keeps the picture. Nothing changes before you agree."; };
+
+            setupPage = new LauncherPage();
+            setupPage.Heading("Overview & setup", "Your game, graphics SDK and current launch configuration.");
+            summary = LayoutUnits.Text("", Theme.Strong, Theme.Text, 92);
+            summary.BackColor = Theme.Panel; summary.Padding = LayoutUnits.Pad(13);
+            setupPage.AddBlock(summary);
+            gameBox = PathRow(setupPage, "Game folder", "Select the folder containing your own copy of the title.", PickGame);
+            streamlineBox = PathRow(setupPage, "NVIDIA Streamline", "Select the SDK folder for DLSS and MFG.", PickStreamline);
+            cacheBox = PathRow(setupPage, "Cache folder", "Storage for translated shaders and pipelines.", PickCache);
+            Button recommend = LayoutUnits.Button("Use recommended settings...", false, 40);
             recommend.Click += delegate
             {
                 if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
             };
-            // Compact footer, real build metadata and upstream attribution.
-            Label footer = Theme.Label("NightFox " + Application.ProductVersion + "  |  GPL-3.0-or-later  |  Independent Foxhound fork", Theme.Small, Theme.Dim);
-            footer.Location = new Point(x, y + 53);
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit, footer });
-            ClientSize = new Size(w + 2 * x, y + 80);
-            AcceptButton = play;
+            setupPage.AddBlock(recommend);
+
+            panel = new OptionsPanel(store, card, false);
+            panel.Refreshed += RefreshOverview;
+
+            advancedPage = new LauncherPage();
+            advancedPage.Heading("Advanced", "Optional engine switches for experienced users. Leave empty to use NightFox defaults.");
+            advancedPage.Note("One NAME=value per line. NIGHTFOX_ and legacy VICTORY_ prefixes are accepted. These switches override the graphical settings.");
+            extraBox = LayoutUnits.Field(true);
+            extraBox.ScrollBars = ScrollBars.Both; extraBox.WordWrap = false;
+            extraBox.Font = Scaling.Font("Consolas", 10f);
+            extraBox.Height = LayoutUnits.Px(220);
+            extraBox.AccessibleName = "Advanced engine switches";
+            extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
+            extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); RefreshOverview(); };
+            advancedPage.AddBlock(extraBox);
+            Button saveSwitches = LayoutUnits.Button("Save switches", false, 40);
+            saveSwitches.Click += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); RefreshOverview(); status.Text = "Advanced switches saved."; };
+            advancedPage.AddBlock(saveSwitches);
+
+            shell.Workspace.Controls.Add(panel);
+            shell.Workspace.Controls.Add(setupPage);
+            shell.Workspace.Controls.Add(advancedPage);
+            shell.Caption("PLAY");
+            shell.Page(Setup, "Overview & setup");
+            shell.Caption("SETTINGS");
+            for (int i = 0; i < OptionsPanel.Titles.Length; i++) shell.Page(i, OptionsPanel.Titles[i]);
+            shell.Page(Advanced, "Advanced");
+            shell.Caption("TOOLS");
+            shell.Action("Controls", delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); });
+            shell.Action("Open logs", delegate
+            {
+                try { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); }
+                catch (Exception ex) { status.Text = "Could not open logs: " + ex.Message; }
+            });
+            shell.Action("Desktop shortcut", delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; });
+            shell.Action("About NightFox", delegate { Theme.About(this); });
+            shell.Navigate += SelectPage;
+
+            TableLayoutPanel footer = shell.Footer;
+            footer.ColumnCount = 2; footer.RowCount = 1;
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LayoutUnits.Px(168)));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            status = LayoutUnits.Field(true);
+            status.ReadOnly = true; status.ScrollBars = ScrollBars.Vertical; status.Dock = DockStyle.Fill;
+            status.BorderStyle = BorderStyle.None; status.BackColor = footer.BackColor; status.ForeColor = Theme.Dim; status.Font = Theme.Small;
+            status.AccessibleName = "Launcher status and errors";
+            status.Text = "Ready. Choose your game and settings, then press Play.";
+            Button play = LayoutUnits.Button("Play", true, 48);
+            play.Dock = DockStyle.Fill; play.Margin = new Padding(LayoutUnits.Px(10), LayoutUnits.Px(3), 0, LayoutUnits.Px(3));
+            play.Click += delegate { Play(); };
+            footer.Controls.Add(status, 0, 0); footer.Controls.Add(play, 1, 0);
+            // Do not assign Play as AcceptButton: Enter in a settings control
+            // should not launch the game unexpectedly.
+            PreferredWindow(1030, 730, 690, 480);
+            SelectPage(Setup);
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
             Shown += delegate { FirstStart(); };
@@ -1821,18 +2198,46 @@ namespace NightFox
             panel.Fill();
         }
 
-        TextBox PathRow(string label, int x, int y, int w, Action pick)
+        void SelectPage(int index)
         {
-            Label l = Theme.Label(label, Theme.Body, Theme.Text);
-            l.Location = new Point(x, y + 5);
-            TextBox t = new TextBox();
-            t.ReadOnly = true; t.BackColor = Theme.Panel; t.ForeColor = Theme.Text; t.BorderStyle = BorderStyle.FixedSingle;
-            t.Font = Theme.Body;
-            t.Location = new Point(x + 130, y + 1); t.Width = w - 130 - 96;
-            Button b = Theme.Button("Change...", false);
-            b.Location = new Point(x + w - 88, y - 1); b.Size = new Size(88, 28);
+            setupPage.Visible = index == Setup;
+            advancedPage.Visible = index == Advanced;
+            panel.Visible = index != Setup && index != Advanced;
+            if (index == Setup) { RefreshOverview(); setupPage.BringToFront(); }
+            else if (index == Advanced) advancedPage.BringToFront();
+            else { panel.ShowSection(index); panel.BringToFront(); }
+            shell.Select(index);
+        }
+
+        void RefreshOverview()
+        {
+            if (summary == null) return;
+            string fg = store.Get("framegen", "0");
+            string framegen = fg == "0" ? "Off" : fg == "1" ? "2x DLSS" : fg == "fsr" ? "2x FSR 3" : fg == "lossless" ? "Lossless Scaling" : fg + "x MFG";
+            string extra = string.IsNullOrWhiteSpace(store.Get("extra", "")) ? "" : "\nAdvanced overrides are present.";
+            summary.Text = "SAVED CONFIGURATION\n" + store.Get("resolution", "1440") + "  |  DLSS: " + store.Get("dlss", "balanced") +
+                "  |  Frame generation: " + framegen + "  |  MFG: " + (store.Get("mfg_unlocker", "0") == "1" ? "On" : "Off") + extra;
+        }
+
+        TextBox PathRow(LauncherPage page, string label, string description, Action pick)
+        {
+            Panel cardPanel = new Panel(); cardPanel.BackColor = Theme.Panel; cardPanel.Height = LayoutUnits.Px(115);
+            Label title = LayoutUnits.Text(label, Theme.Strong, Theme.Text, 24);
+            Label note = LayoutUnits.Text(description, Theme.Small, Theme.Dim, 31);
+            TextBox t = LayoutUnits.Field(false); t.ReadOnly = true; t.AccessibleName = label;
+            Button b = LayoutUnits.Button("Browse...", false, 34); b.AccessibleName = "Browse " + label;
             b.Click += delegate { pick(); };
-            Controls.AddRange(new Control[] { l, t, b });
+            cardPanel.Controls.AddRange(new Control[] { title, note, t, b });
+            Action arrange = delegate
+            {
+                int pad = LayoutUnits.Px(13), button = LayoutUnits.Px(95), width = Math.Max(1, cardPanel.ClientSize.Width - 2 * pad);
+                title.SetBounds(pad, LayoutUnits.Px(8), width, LayoutUnits.Px(24));
+                note.SetBounds(pad, LayoutUnits.Px(33), width, LayoutUnits.Px(31));
+                t.Location = new Point(pad, LayoutUnits.Px(72)); t.Width = Math.Max(1, width - button - LayoutUnits.Px(8));
+                b.SetBounds(cardPanel.ClientSize.Width - pad - button, LayoutUnits.Px(67), button, LayoutUnits.Px(34));
+            };
+            cardPanel.Resize += delegate { arrange(); };
+            page.AddBlock(cardPanel); arrange();
             return t;
         }
 
@@ -1844,6 +2249,7 @@ namespace NightFox
             streamlineBox.Text = sl.Length > 0 ? sl : "(not set: no DLSS)";
             string cache = Settings.CacheDir(store);
             cacheBox.Text = cache.Length > 0 ? cache : "(default: " + Settings.DefaultCacheDir + ")";
+            RefreshOverview();
         }
 
         void FirstStart()
@@ -2346,7 +2752,8 @@ namespace NightFox
 
         void PlaceMenu()
         {
-            Rectangle m = window != IntPtr.Zero ? Screen.FromHandle(window).Bounds : Screen.PrimaryScreen.Bounds;
+            Rectangle m = window != IntPtr.Zero ? Screen.FromHandle(window).WorkingArea : Screen.PrimaryScreen.WorkingArea;
+            menu.FitWindow(m);
             menu.Location = new Point(m.Left + (m.Width - menu.Width) / 2, m.Top + (m.Height - menu.Height) / 2);
         }
 
