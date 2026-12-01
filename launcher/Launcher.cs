@@ -1033,7 +1033,8 @@ namespace NightFox
                 e.Graphics.FillPath(brush, path);
                 e.Graphics.DrawPath(edge, path);
             }
-            Rectangle text = Rectangle.Inflate(ClientRectangle, -LayoutUnits.Px(12), 0);
+            int inset = Math.Min(LayoutUnits.Px(12), Math.Max(0, (ClientSize.Width - 1) / 2));
+            Rectangle text = Rectangle.Inflate(ClientRectangle, -inset, 0);
             TextRenderer.DrawText(e.Graphics, Text, Font, text,
                 Enabled ? Theme.Text : Theme.Dim,
                 (LeftAligned ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -1294,11 +1295,12 @@ namespace NightFox
             AddBlock(desc);
         }
 
-        public void Note(string message)
+        public Label Note(string message)
         {
-            Label note = LayoutUnits.Text(message, Theme.Small, Theme.Accent, 52);
+            Label note = LayoutUnits.Text(message, Theme.Small, Theme.Accent, 64);
             note.BackColor = Theme.Panel; note.Padding = LayoutUnits.Pad(10);
             AddBlock(note);
+            return note;
         }
     }
 
@@ -1387,7 +1389,7 @@ namespace NightFox
 
         public LauncherShell(string title, string subtitle, bool inGame)
         {
-            rail = LayoutUnits.Px(inGame ? 166 : 206);
+            rail = LayoutUnits.Px(inGame ? 190 : 206);
             Dock = DockStyle.Fill; Margin = new Padding(0); Padding = new Padding(0);
             BackColor = Theme.Back;
             ColumnCount = 2; RowCount = 3;
@@ -1454,7 +1456,7 @@ namespace NightFox
             navButtons.Add(b); navIds.Add(id); navigation.Controls.Add(b);
         }
 
-        public void Action(string name, Action action)
+        public void AddTool(string name, Action action)
         {
             NightButton b = (NightButton)LayoutUnits.Button(name, false, 35);
             b.LeftAligned = true; b.Width = NavWidth(); b.Margin = new Padding(0, 0, 0, LayoutUnits.Px(5));
@@ -1483,6 +1485,7 @@ namespace NightFox
         readonly Dictionary<string, string> atStart = new Dictionary<string, string>();
         bool filling;
         readonly LauncherPage[] pages = new LauncherPage[4];
+        Label fgReadiness, dlssReadiness;
         public event Action<Opt> Changed;
         public event Action Refreshed;
 
@@ -1535,7 +1538,8 @@ namespace NightFox
             if (o.Key == "framegen")
             {
                 if (v == "0") return "Off";
-                if (v == "1") return "2x - DLSS";
+                if (v == "1") return o.Names[i].IndexOf("MFG Unlocker", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "2x - MFG Unlocker" : "2x - DLSS (RTX 40+)";
                 if (v == "fsr") return "2x - AMD FSR 3";
                 if (v == "lossless") return "Lossless Scaling (external)";
                 return v + "x - MFG (experimental)";
@@ -1563,9 +1567,13 @@ namespace NightFox
             {
                 LauncherPage page = new LauncherPage();
                 page.Heading(Titles[i], Subtitles[i]);
+                if (i == Graphics) dlssReadiness = page.Note("");
                 if (i == FrameGeneration)
-                    page.Note(card.LegacyRtx ? "Legacy RTX detected. MFG needs DLSS, Streamline and HAGS. In the mod menu (Backspace), choose Follow game." :
-                        "Available choices depend on your GPU. Multipliers are requests, not a guarantee of generated output.");
+                {
+                    fgReadiness = page.Note("");
+                    if (card.LegacyRtx)
+                        page.Note("MFG Unlocker is experimental. Use Backspace in the game and select Follow game. HAGS must be enabled.");
+                }
                 pages[i] = page;
                 Controls.Add(page);
             }
@@ -1622,6 +1630,23 @@ namespace NightFox
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
+            dlssReadiness.Text = dlss ? "Streamline found. DLSS is available to configure." :
+                "DLSS unavailable: select the NVIDIA Streamline SDK in Overview & setup, or check GPU compatibility.";
+            dlssReadiness.ForeColor = dlss ? Theme.Good : Theme.Accent;
+            if (card.LegacyRtx)
+            {
+                string fg = store.Get("framegen", "0");
+                bool mod = store.Get("mfg_unlocker", "0") == "1";
+                if (!dlss || store.Get("dlss", "balanced") == "off")
+                    fgReadiness.Text = "Before enabling DLSS frame generation: configure Streamline and turn on DLSS under Graphics.";
+                else if (!mod)
+                    fgReadiness.Text = "MFG Unlocker is off. Enable it for DLSS frame generation on this RTX 20/30 GPU.";
+                else if (!Settings.IsDlssFg(fg))
+                    fgReadiness.Text = "Unlocker enabled in settings. Select a DLSS frame generation multiplier (2x-6x) to use it.";
+                else
+                    fgReadiness.Text = "Saved MFG request: " + (fg == "1" ? "2" : fg) + "x. Applied output depends on the runtime; restart the game to test.";
+            }
+            else fgReadiness.Text = "Available choices depend on your GPU. Multipliers are requests, not a guarantee of generated output.";
             filling = false;
             if (Refreshed != null) Refreshed();
         }
@@ -1639,8 +1664,7 @@ namespace NightFox
         {
             string more = "";
             if (o.Key == "dlss" && !Settings.DlssUsable(store, card) || o.Key == "framegen" && !Settings.DlssUsable(store, card) && store.Get("framegen", "0") != "lossless")
-                more = Settings.SeriesS(store) ? " (Not with the Series S profile.)"
-                    : !card.Nvidia && card.Gb > 0 ? " (No NVIDIA card found.)" : " (Set the Streamline folder in the launcher window first.)";
+                more = !card.Nvidia && card.Gb > 0 ? " (No NVIDIA card found.)" : " (Set the Streamline folder in Overview & setup first.)";
             return o.Hint + more;
         }
 
@@ -2007,7 +2031,7 @@ namespace NightFox
             shell.Navigate += delegate(int index) { panel.ShowSection(index); shell.Select(index); };
             shell.Select(OptionsPanel.Graphics);
             shell.Caption("TOOLS");
-            shell.Action("Controls", delegate { using (ControlsForm f = new ControlsForm(true)) f.ShowDialog(this); });
+            shell.AddTool("Controls", delegate { using (ControlsForm f = new ControlsForm(true)) f.ShowDialog(this); });
             panel.Changed += delegate(Opt o) { Count(); if (Changed != null) Changed(o); };
 
             TableLayoutPanel footer = shell.Footer;
@@ -2117,7 +2141,7 @@ namespace NightFox
 
             setupPage = new LauncherPage();
             setupPage.Heading("Overview & setup", "Your game, graphics SDK and current launch configuration.");
-            summary = LayoutUnits.Text("", Theme.Strong, Theme.Text, 92);
+            summary = LayoutUnits.Text("", Theme.Strong, Theme.Text, 104);
             summary.BackColor = Theme.Panel; summary.Padding = LayoutUnits.Pad(13);
             setupPage.AddBlock(summary);
             gameBox = PathRow(setupPage, "Game folder", "Select the folder containing your own copy of the title.", PickGame);
@@ -2157,14 +2181,14 @@ namespace NightFox
             for (int i = 0; i < OptionsPanel.Titles.Length; i++) shell.Page(i, OptionsPanel.Titles[i]);
             shell.Page(Advanced, "Advanced");
             shell.Caption("TOOLS");
-            shell.Action("Controls", delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); });
-            shell.Action("Open logs", delegate
+            shell.AddTool("Controls", delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); });
+            shell.AddTool("Open logs", delegate
             {
                 try { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); }
                 catch (Exception ex) { status.Text = "Could not open logs: " + ex.Message; }
             });
-            shell.Action("Desktop shortcut", delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; });
-            shell.Action("About NightFox", delegate { Theme.About(this); });
+            shell.AddTool("Desktop shortcut", delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; });
+            shell.AddTool("About NightFox", delegate { Theme.About(this); });
             shell.Navigate += SelectPage;
 
             TableLayoutPanel footer = shell.Footer;
@@ -2214,14 +2238,16 @@ namespace NightFox
             if (summary == null) return;
             string fg = store.Get("framegen", "0");
             string framegen = fg == "0" ? "Off" : fg == "1" ? "2x DLSS" : fg == "fsr" ? "2x FSR 3" : fg == "lossless" ? "Lossless Scaling" : fg + "x MFG";
-            string extra = string.IsNullOrWhiteSpace(store.Get("extra", "")) ? "" : "\nAdvanced overrides are present.";
-            summary.Text = "SAVED CONFIGURATION\n" + store.Get("resolution", "1440") + "  |  DLSS: " + store.Get("dlss", "balanced") +
-                "  |  Frame generation: " + framegen + "  |  MFG: " + (store.Get("mfg_unlocker", "0") == "1" ? "On" : "Off") + extra;
+            string res = store.Get("resolution", "1440");
+            string resolution = res == "1080" ? "1080p" : res == "1440" ? "1440p" : res == "3440" ? "3440 x 1440" : res == "4k" ? "4K" : res;
+            string extra = string.IsNullOrWhiteSpace(store.Get("extra", "")) ? "" : "\nAdvanced overrides present.";
+            summary.Text = "SAVED CONFIGURATION\n" + resolution + "  |  DLSS: " + store.Get("dlss", "balanced") +
+                "\nFrame generation: " + framegen + "  |  MFG: " + (store.Get("mfg_unlocker", "0") == "1" ? "On" : "Off") + extra;
         }
 
         TextBox PathRow(LauncherPage page, string label, string description, Action pick)
         {
-            Panel cardPanel = new Panel(); cardPanel.BackColor = Theme.Panel; cardPanel.Height = LayoutUnits.Px(115);
+            Panel cardPanel = new Panel(); cardPanel.BackColor = Theme.Panel; cardPanel.Height = LayoutUnits.Px(104);
             Label title = LayoutUnits.Text(label, Theme.Strong, Theme.Text, 24);
             Label note = LayoutUnits.Text(description, Theme.Small, Theme.Dim, 31);
             TextBox t = LayoutUnits.Field(false); t.ReadOnly = true; t.AccessibleName = label;
@@ -2233,8 +2259,8 @@ namespace NightFox
                 int pad = LayoutUnits.Px(13), button = LayoutUnits.Px(95), width = Math.Max(1, cardPanel.ClientSize.Width - 2 * pad);
                 title.SetBounds(pad, LayoutUnits.Px(8), width, LayoutUnits.Px(24));
                 note.SetBounds(pad, LayoutUnits.Px(33), width, LayoutUnits.Px(31));
-                t.Location = new Point(pad, LayoutUnits.Px(72)); t.Width = Math.Max(1, width - button - LayoutUnits.Px(8));
-                b.SetBounds(cardPanel.ClientSize.Width - pad - button, LayoutUnits.Px(67), button, LayoutUnits.Px(34));
+                t.Location = new Point(pad, LayoutUnits.Px(65)); t.Width = Math.Max(1, width - button - LayoutUnits.Px(8));
+                b.SetBounds(cardPanel.ClientSize.Width - pad - button, LayoutUnits.Px(61), button, LayoutUnits.Px(34));
             };
             cardPanel.Resize += delegate { arrange(); };
             page.AddBlock(cardPanel); arrange();
