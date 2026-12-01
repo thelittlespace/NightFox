@@ -12,13 +12,25 @@ $module = 'A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F'
 $url = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v$version/MFGUnlocker-v$version.zip"
 
 function Test-MfgDigest([string]$Path, [string]$Expected) {
-    return (Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Expected)
+    # Use .NET directly: Windows PowerShell may not have Microsoft.PowerShell.Utility
+    # available (for example if its module search path is overridden by the host).
+    # Read as a stream rather than allocating the entire DLL or ZIP in memory.
+    if (-not [IO.File]::Exists($Path)) { return $false }
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+            return [string]::Equals($actual, $Expected, [StringComparison]::OrdinalIgnoreCase)
+        } finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
 }
 
 # Production always passes the pinned release digests above. A separate function
 # also permits offline tests with synthetic archives (without loading any DLL).
 function Install-MfgArchive([string]$Archive, [string]$Directory, [string]$Stage, [string]$PackageHash, [string]$ModuleHash) {
     if (-not (Test-MfgDigest $Archive $PackageHash)) { throw 'Downloaded ZIP failed the pinned SHA-256 check; not installed.' }
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     $dll = Join-Path $Stage 'MFGUnlocker.dll'

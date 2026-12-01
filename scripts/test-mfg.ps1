@@ -52,6 +52,10 @@ try {
     Assert-Mfg ($functions.Count -eq 2) 'Installer verification functions not found'
     foreach ($fn in $functions) { . ([scriptblock]::Create($fn.Extent.Text)) }
 
+    # Reproduce the user's Windows PowerShell environment, where this cmdlet
+    # is unavailable. Neither production validation nor the test may call it.
+    function Get-FileHash { throw 'Regression: Get-FileHash must not be required by the MFG installer' }
+
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $bytes = [Text.Encoding]::UTF8.GetBytes('synthetic test data; never executable')
@@ -62,8 +66,22 @@ try {
     $duplicates = Join-Path $root 'duplicate.zip'
     New-TestZip $archive $bytes $false
     New-TestZip $duplicates $bytes $true
-    $package = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-    $duplicateHash = (Get-FileHash -LiteralPath $duplicates -Algorithm SHA256).Hash
+    # Independently compute fixture digests from bytes, not the production
+    # streaming verifier. Also check the published SHA-256 of ASCII "abc".
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $package = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($archive))).Replace('-', '')
+        $duplicateHash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($duplicates))).Replace('-', '')
+    } finally { $sha.Dispose() }
+    $known = Join-Path $root 'known [digest].txt'
+    [IO.File]::WriteAllBytes($known, [Text.Encoding]::ASCII.GetBytes('abc'))
+    $knownHash = 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD'
+    Assert-Mfg (Test-MfgDigest $known $knownHash) 'Known SHA-256 vector failed'
+    Assert-Mfg (Test-MfgDigest $known ($knownHash.ToLowerInvariant())) 'Lowercase digest failed'
+    Assert-Mfg (-not (Test-MfgDigest $known $wrong)) 'Incorrect known digest accepted'
+    # Exclusive reopen proves the verifier closed its file stream.
+    $handle = [IO.File]::Open($known, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $handle.Dispose()
 
     $dest = Join-Path $root 'destination [with spaces]'
     [IO.Directory]::CreateDirectory($dest) | Out-Null
