@@ -358,6 +358,8 @@ static FG_MATCHED_SAMPLES: AtomicU64 = AtomicU64::new(0);
 struct FgControl {
     live_max: u32,
     attempted_max: u32,
+    candidate_max: u32,
+    candidate_samples: u8,
     ceiling: u32,
     failed: bool,
     off_failed: bool,
@@ -365,12 +367,32 @@ struct FgControl {
 
 impl FgControl {
     const fn new() -> Self {
-        Self { live_max: 0, attempted_max: 0, ceiling: 5, failed: false, off_failed: false }
+        Self { live_max: 0, attempted_max: 0, candidate_max: 0, candidate_samples: 0, ceiling: 5, failed: false, off_failed: false }
     }
 
     fn observe(&mut self, max: u32) {
-        if max > 0 {
-            self.live_max = max.min(5);
+        if max == 0 {
+            self.candidate_samples = 0;
+            return;
+        }
+        let max = max.min(5);
+        let baseline = if self.live_max == 0 { self.attempted_max } else { self.live_max };
+        if max <= baseline || baseline == 0 {
+            // Drop immediately if the reported capacity decreases.
+            self.live_max = max;
+            self.candidate_samples = 0;
+        } else {
+            // A higher capacity must be stable for three state samples.
+            // Avoid bouncing between 2x and 6x on inconsistent reports.
+            if self.candidate_max != max {
+                self.candidate_max = max;
+                self.candidate_samples = 0;
+            }
+            self.candidate_samples += 1;
+            if self.candidate_samples >= 3 {
+                self.live_max = max;
+                self.candidate_samples = 0;
+            }
         }
     }
 
@@ -396,6 +418,7 @@ impl FgControl {
     fn stopped(&mut self) {
         self.live_max = 0;
         self.attempted_max = 0;
+        self.candidate_samples = 0;
         // The session ceiling and hard-failure latch deliberately persist.
     }
 }
@@ -412,15 +435,29 @@ impl Default for FgControl {
 /// multiplier only if Streamline (or the loaded mod) reports support.
 fn frames_to_generate(most: u32) -> u32 {
     static SHOWN: OnceLock<u32> = OnceLock::new();
-    let shown = *SHOWN.get_or_init(|| {
-        let shown = std::env::var("VICTORY_FRAMEGEN_FRAMES").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(2);
-        if !(2..=6).contains(&shown) {
-            tracing::warn!(shown, "VICTORY_FRAMEGEN_FRAMES: 2 through 6 frames shown for each rendered one; 2 is taken");
-            return 2;
+    let shown = *SHOWN.get_or_init(|| match requested_multiplier() {
+        Ok(shown) => shown,
+        Err(why) => {
+            tracing::warn!("{why}; defaulting to 2x");
+            2
         }
-        shown
     });
     generated_frames(shown, most)
+}
+
+/// Validate the requested multiplier, also used by the strict hardware probe.
+pub fn requested_multiplier() -> Result<u32, String> {
+    match std::env::var("VICTORY_FRAMEGEN_FRAMES") {
+        Ok(value) => parse_multiplier(Some(&value)),
+        Err(std::env::VarError::NotPresent) => parse_multiplier(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err("VICTORY_FRAMEGEN_FRAMES is not valid Unicode".into()),
+    }
+}
+
+fn parse_multiplier(input: Option<&str>) -> Result<u32, String> {
+    let Some(value) = input else { return Ok(2) };
+    value.trim().parse::<u32>().ok().filter(|n| (2..=6).contains(n))
+        .ok_or_else(|| format!("VICTORY_FRAMEGEN_FRAMES={value:?}: expected an integer from 2 through 6"))
 }
 
 /// Convert total displayed frames to generated frames and respect the reported maximum.
@@ -436,7 +473,18 @@ fn fg_state_read(code: i32) -> bool {
 
 #[cfg(test)]
 mod multiplier_tests {
-    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mfg_probe_passed, mod_can_override};
+    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mfg_probe_passed, mod_can_override, parse_multiplier};
+
+    #[test]
+    fn strict_multiplier_input_does_not_silently_change_the_test_target() {
+        assert_eq!(parse_multiplier(None), Ok(2));
+        for n in 2..=6 {
+            assert_eq!(parse_multiplier(Some(&n.to_string())), Ok(n));
+        }
+        for invalid in ["", "1", "7", "6x", "-1", "abc", "2.5"] {
+            assert!(parse_multiplier(Some(invalid)).is_err());
+        }
+    }
 
     #[test]
     fn all_multipliers_through_six() {
@@ -455,6 +503,9 @@ mod multiplier_tests {
         assert_eq!(c.choose(5, 1), 1);
         assert!(!c.renegotiate(1, 5));
         c.observe(5);
+        assert!(!c.renegotiate(1, 5));
+        c.observe(5);
+        c.observe(5);
         assert!(c.renegotiate(1, 5));
         assert_eq!(c.choose(5, 1), 5);
         assert!(!c.renegotiate(5, 5));
@@ -472,12 +523,26 @@ mod multiplier_tests {
         c.observe(2);
         assert!(c.renegotiate(5, 5));
         assert_eq!(c.choose(5, 5), 2);
-        c.observe(5);
+        for _ in 0..3 {
+            c.observe(5);
+        }
         assert!(c.renegotiate(2, 5));
         assert_eq!(c.choose(5, 2), 5);
         c.failed = true;
         c.observe(5);
         assert!(!c.renegotiate(2, 5));
+    }
+
+    #[test]
+    fn fluctuating_capacity_does_not_oscillate_the_multiplier() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 1), 1);
+        for _ in 0..50 {
+            c.observe(5);
+            assert!(!c.renegotiate(1, 5));
+            c.observe(1);
+            assert!(!c.renegotiate(1, 5));
+        }
     }
 
     #[test]
@@ -2143,7 +2208,7 @@ pub fn check_mfg(output: [u32; 2]) -> (Vec<String>, Result<(), String>) {
         "MFG verification: requested {requested}x, accepted {applied}x, {matched} presents reported exactly {requested} frames with status 0; final status {status:#x}; minimum 30 matching samples"
     ));
     let stopped = shut_down(true);
-    let shutdown_ok = stopped.as_ref().is_some_and(|(_, ok)| *ok);
+    let shutdown_ok = stopped.as_ref().is_some_and(|(_, ok)| *ok) && !calls().fg_control.failed;
     lines.extend(stopped.map(|(line, _)| line));
     let result = if passed && shutdown_ok {
         Ok(())

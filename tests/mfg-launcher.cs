@@ -28,8 +28,8 @@ namespace Foxhound
         {
             Opt fg = Find(card, "framegen");
             Assert(fg.Values.Length == fg.Names.Length, "Framegen menu indices do not match");
-            Assert(Array.IndexOf(fg.Values, "5") >= 0 == all, "5x menu availability wrong");
-            Assert(Array.IndexOf(fg.Values, "6") >= 0 == all, "6x menu availability wrong");
+            Assert((Array.IndexOf(fg.Values, "5") >= 0) == all, "5x menu availability wrong");
+            Assert((Array.IndexOf(fg.Values, "6") >= 0) == all, "6x menu availability wrong");
             Opt mod = Find(card, "mfg_unlocker");
             Assert(mod.Otherwise == "0" && !mod.Live, "Mod must default off and require restart");
         }

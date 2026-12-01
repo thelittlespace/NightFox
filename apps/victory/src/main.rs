@@ -281,6 +281,9 @@ fn main() -> Result<()> {
             let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
             asked.dlss = true;
             asked.framegen = !asked.present_hook;
+            if require_mfg {
+                victory_hle::streamline::requested_multiplier().map_err(anyhow::Error::msg)?;
+            }
             let loaded = mfg::load_if_requested(&asked, true);
             if require_mfg {
                 anyhow::ensure!(loaded?, "--require-mfg needs VICTORY_MFG_UNLOCKER=1, with neither FSR nor VICTORY_STREAMLINE_PRESENT enabled");
