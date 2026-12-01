@@ -471,118 +471,6 @@ fn fg_state_read(code: i32) -> bool {
     matches!(code, 0 | 39)
 }
 
-#[cfg(test)]
-mod multiplier_tests {
-    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mfg_probe_passed, mod_can_override, parse_multiplier};
-
-    #[test]
-    fn strict_multiplier_input_does_not_silently_change_the_test_target() {
-        assert_eq!(parse_multiplier(None), Ok(2));
-        for n in 2..=6 {
-            assert_eq!(parse_multiplier(Some(&n.to_string())), Ok(n));
-        }
-        for invalid in ["", "1", "7", "6x", "-1", "abc", "2.5"] {
-            assert!(parse_multiplier(Some(invalid)).is_err());
-        }
-    }
-
-    #[test]
-    fn all_multipliers_through_six() {
-        for shown in 2..=6 {
-            assert_eq!(generated_frames(shown, 5), shown - 1);
-        }
-        assert_eq!(generated_frames(6, 1), 1);
-        assert_eq!(generated_frames(6, 3), 3);
-        assert_eq!(generated_frames(6, 0), 1);
-        assert_eq!(generated_frames(9, 10), 5);
-    }
-
-    #[test]
-    fn late_capacity_can_reach_6x_without_retry_storms() {
-        let mut c = FgControl::new();
-        assert_eq!(c.choose(5, 1), 1);
-        assert!(!c.renegotiate(1, 5));
-        c.observe(5);
-        assert!(!c.renegotiate(1, 5));
-        c.observe(5);
-        c.observe(5);
-        assert!(c.renegotiate(1, 5));
-        assert_eq!(c.choose(5, 1), 5);
-        assert!(!c.renegotiate(5, 5));
-        c.fallback();
-        assert!(!c.renegotiate(1, 5));
-        assert_eq!(c.choose(5, 5), 1);
-        c.stopped();
-        assert_eq!(c.choose(5, 5), 1);
-    }
-
-    #[test]
-    fn live_capacity_reduction_and_hard_failure() {
-        let mut c = FgControl::new();
-        assert_eq!(c.choose(5, 5), 5);
-        c.observe(2);
-        assert!(c.renegotiate(5, 5));
-        assert_eq!(c.choose(5, 5), 2);
-        for _ in 0..3 {
-            c.observe(5);
-        }
-        assert!(c.renegotiate(2, 5));
-        assert_eq!(c.choose(5, 2), 5);
-        c.failed = true;
-        c.observe(5);
-        assert!(!c.renegotiate(2, 5));
-    }
-
-    #[test]
-    fn fluctuating_capacity_does_not_oscillate_the_multiplier() {
-        let mut c = FgControl::new();
-        assert_eq!(c.choose(5, 1), 1);
-        for _ in 0..50 {
-            c.observe(5);
-            assert!(!c.renegotiate(1, 5));
-            c.observe(1);
-            assert!(!c.renegotiate(1, 5));
-        }
-    }
-
-    #[test]
-    fn override_is_limited_to_legacy_gpu_capability_errors() {
-        for name in ["NVIDIA GeForce RTX 2070", "GeForce RTX 2060 SUPER", "NVIDIA GeForce RTX 3060 Laptop GPU"] {
-            assert!(legacy_geforce(name));
-        }
-        for name in ["NVIDIA RTX A2000", "NVIDIA RTX 2000 Ada Generation", "NVIDIA GeForce GTX 1080", "NVIDIA GeForce RTX 4070", "AMD Radeon"] {
-            assert!(!legacy_geforce(name));
-        }
-        for code in [6, 7, 31, 32] {
-            assert!(mod_can_override(true, true, true, Some(code)));
-        }
-        for code in [0, 2, 3, 4, 8, 21, 33, 34, 39] {
-            assert!(!mod_can_override(true, true, true, Some(code)));
-        }
-        assert!(!mod_can_override(true, true, true, None));
-        assert!(!mod_can_override(false, true, true, Some(7)));
-        assert!(!mod_can_override(true, false, true, Some(7)));
-        assert!(!mod_can_override(true, true, false, Some(7)));
-    }
-
-    #[test]
-    fn smoke_test_rejects_merely_loaded_or_clamped_mfg() {
-        assert!(mfg_probe_passed(true, false, 6, 6, 30, 0));
-        assert!(!mfg_probe_passed(false, false, 6, 6, 180, 0));
-        assert!(!mfg_probe_passed(true, true, 6, 6, 180, 0));
-        assert!(!mfg_probe_passed(true, false, 6, 2, 180, 0));
-        assert!(!mfg_probe_passed(true, false, 6, 6, 29, 0));
-        assert!(!mfg_probe_passed(true, false, 6, 6, 180, 4));
-    }
-
-    #[test]
-    fn vram_warning_still_has_valid_state() {
-        assert!(fg_state_read(0));
-        assert!(fg_state_read(39));
-        assert!(!fg_state_read(1));
-    }
-}
-
 /// Sets `marker` for `frame` on the title's thread unless it is set for that
 /// frame already; whether it is set now (or was).
 fn mark_title(slot: usize, marker: u32, frame: u32) -> bool {
@@ -2135,6 +2023,8 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
                 {
                     FG_MATCHED_SAMPLES.fetch_add(1, Relaxed);
                 }
+            } else {
+                calls.fg_control.observe(0);
             }
             let before = FG_STATUS.swap(state.status, Relaxed);
             if state.status != before {
@@ -2143,6 +2033,8 @@ pub(crate) fn present_ends(presenting: Option<Presenting>) {
                     "DLSS Frame Generation status changed (0 ok, 1 output too small, 2 Reflex not seen, 4 HDR format, 8 constants invalid, 16 back buffer index not asked)"
                 );
             }
+        } else {
+            calls.fg_control.observe(0);
         }
     }
     spent(T_AFTER, began);
@@ -2524,5 +2416,117 @@ pub(crate) fn line(frames: f64) {
                 "DLSS Frame Generation, colour without the interface, last ten lines: {copies} copies in front of the title's interface composite, {tagged} presents tagged with one, {missing} presents with frame generation on had none; {composites} interface composite draws into a presented texture ({again} after a copy in their list), {others} draws of other pipelines into one"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod multiplier_tests {
+    use super::{FgControl, fg_state_read, generated_frames, legacy_geforce, mfg_probe_passed, mod_can_override, parse_multiplier};
+
+    #[test]
+    fn strict_multiplier_input_does_not_silently_change_the_test_target() {
+        assert_eq!(parse_multiplier(None), Ok(2));
+        for n in 2..=6 {
+            assert_eq!(parse_multiplier(Some(&n.to_string())), Ok(n));
+        }
+        for invalid in ["", "1", "7", "6x", "-1", "abc", "2.5"] {
+            assert!(parse_multiplier(Some(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn all_multipliers_through_six() {
+        for shown in 2..=6 {
+            assert_eq!(generated_frames(shown, 5), shown - 1);
+        }
+        assert_eq!(generated_frames(6, 1), 1);
+        assert_eq!(generated_frames(6, 3), 3);
+        assert_eq!(generated_frames(6, 0), 1);
+        assert_eq!(generated_frames(9, 10), 5);
+    }
+
+    #[test]
+    fn late_capacity_can_reach_6x_without_retry_storms() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 1), 1);
+        assert!(!c.renegotiate(1, 5));
+        c.observe(5);
+        assert!(!c.renegotiate(1, 5));
+        c.observe(5);
+        c.observe(5);
+        assert!(c.renegotiate(1, 5));
+        assert_eq!(c.choose(5, 1), 5);
+        assert!(!c.renegotiate(5, 5));
+        c.fallback();
+        assert!(!c.renegotiate(1, 5));
+        assert_eq!(c.choose(5, 5), 1);
+        c.stopped();
+        assert_eq!(c.choose(5, 5), 1);
+    }
+
+    #[test]
+    fn live_capacity_reduction_and_hard_failure() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 5), 5);
+        c.observe(2);
+        assert!(c.renegotiate(5, 5));
+        assert_eq!(c.choose(5, 5), 2);
+        for _ in 0..3 {
+            c.observe(5);
+        }
+        assert!(c.renegotiate(2, 5));
+        assert_eq!(c.choose(5, 2), 5);
+        c.failed = true;
+        c.observe(5);
+        assert!(!c.renegotiate(2, 5));
+    }
+
+    #[test]
+    fn fluctuating_capacity_does_not_oscillate_the_multiplier() {
+        let mut c = FgControl::new();
+        assert_eq!(c.choose(5, 1), 1);
+        for _ in 0..50 {
+            c.observe(5);
+            assert!(!c.renegotiate(1, 5));
+            c.observe(1);
+            assert!(!c.renegotiate(1, 5));
+        }
+    }
+
+    #[test]
+    fn override_is_limited_to_legacy_gpu_capability_errors() {
+        for name in ["NVIDIA GeForce RTX 2070", "GeForce RTX 2060 SUPER", "NVIDIA GeForce RTX 3060 Laptop GPU"] {
+            assert!(legacy_geforce(name));
+        }
+        for name in ["NVIDIA RTX A2000", "NVIDIA RTX 2000 Ada Generation", "NVIDIA GeForce GTX 1080", "NVIDIA GeForce RTX 4070", "AMD Radeon"] {
+            assert!(!legacy_geforce(name));
+        }
+        for code in [6, 7, 31, 32] {
+            assert!(mod_can_override(true, true, true, Some(code)));
+        }
+        for code in [0, 2, 3, 4, 8, 21, 33, 34, 39] {
+            assert!(!mod_can_override(true, true, true, Some(code)));
+        }
+        assert!(!mod_can_override(true, true, true, None));
+        assert!(!mod_can_override(false, true, true, Some(7)));
+        assert!(!mod_can_override(true, false, true, Some(7)));
+        assert!(!mod_can_override(true, true, false, Some(7)));
+    }
+
+    #[test]
+    fn smoke_test_rejects_merely_loaded_or_clamped_mfg() {
+        assert!(mfg_probe_passed(true, false, 6, 6, 30, 0));
+        assert!(!mfg_probe_passed(false, false, 6, 6, 180, 0));
+        assert!(!mfg_probe_passed(true, true, 6, 6, 180, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 2, 180, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 6, 29, 0));
+        assert!(!mfg_probe_passed(true, false, 6, 6, 180, 4));
+    }
+
+    #[test]
+    fn vram_warning_still_has_valid_state() {
+        assert!(fg_state_read(0));
+        assert!(fg_state_read(39));
+        assert!(!fg_state_read(1));
     }
 }
