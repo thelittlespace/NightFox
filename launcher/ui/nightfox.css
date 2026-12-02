@@ -123,3 +123,5 @@ textarea { width:100%; min-height:120px; padding:11px; border:1px solid #4d4965;
 
 /* Small detail disclosure follows the actual setting rather than a second column. */
 .option details summary{color:var(--muted);font-size:11px}.option details[open] summary{color:var(--accent)}
+
+.boot-placeholder{min-height:180px;display:grid;place-content:center;justify-items:center;gap:14px;color:var(--muted)}.boot-placeholder img{width:64px;height:64px;object-fit:contain;animation:nightfox-turn 4s linear infinite}@keyframes nightfox-turn{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.boot-placeholder img{animation:none}}

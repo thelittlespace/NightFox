@@ -2298,6 +2298,10 @@ namespace NightFox
             StartPosition = FormStartPosition.CenterScreen;
             string gpu = string.IsNullOrEmpty(card.Name) ? "GPU not detected" : card.Name + (card.Gb > 0 ? string.Format("  |  {0:0.#} GB VRAM", card.Gb) : "");
             shell = new LauncherShell("NightFox", gpu + "  |  " + Application.ProductVersion, false);
+#if NIGHTFOX_WEBVIEW
+            // Never show the native recovery UI on an ordinary desktop start.
+            shell.Visible = nativeOnly || playAtOnce;
+#endif
             Controls.Add(shell);
 
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
@@ -2388,7 +2392,12 @@ namespace NightFox
             watch.Tick += delegate { Watch(); };
             Shown += delegate {
 #if NIGHTFOX_WEBVIEW
-                if (!nativeOnly && !playAtOnce) { OpenModern(); return; }
+                if (!nativeOnly && !playAtOnce)
+                {
+                    // Let the native animation paint before initialization.
+                    BeginInvoke(new Action(OpenModern));
+                    return;
+                }
 #endif
                 FirstStart();
             };
@@ -2403,6 +2412,9 @@ namespace NightFox
             };
             ShowPaths();
             panel.Fill();
+#if NIGHTFOX_WEBVIEW
+            if (!nativeOnly && !playAtOnce) PrepareStartupSurface();
+#endif
         }
 
         void SelectPage(int index)

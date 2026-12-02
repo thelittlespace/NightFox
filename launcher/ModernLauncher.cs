@@ -7,6 +7,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -19,6 +21,131 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace NightFox
 {
+    // The first visible surface is native, so it needs neither WebView2 nor
+    // a network connection. Draw the existing embedded logo, never a new mark.
+    internal sealed class StartupSurface : Control
+    {
+        readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly Image logo;
+        readonly Label title, description;
+        readonly Button retry, recovery;
+        readonly bool motion;
+        bool failure;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+
+        internal static bool MotionAllowed()
+        {
+            try { int value; return !SystemParametersInfo(0x1042, 0, out value, 0) || value != 0; }
+            catch (Exception) { return true; }
+        }
+
+        public StartupSurface(Action retryAction, Action recoveryAction)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Dock = DockStyle.Fill;
+            BackColor = Color.FromArgb(16, 17, 30);
+            AccessibleName = "NightFox startup";
+            using (PictureBox mark = Theme.Mark(160))
+                if (mark.Image != null) logo = new Bitmap(mark.Image);
+            motion = MotionAllowed();
+            title = Theme.Label("NightFox", Scaling.Font("Segoe UI Semibold", 27f), Theme.Text);
+            description = Theme.Label("Launcher wird initialisiert ...", Theme.Body, Theme.Dim);
+            title.AutoSize = description.AutoSize = false;
+            title.TextAlign = description.TextAlign = ContentAlignment.MiddleCenter;
+            description.AccessibleName = "Startup status";
+            retry = LayoutUnits.Button("Erneut versuchen", true, 42);
+            recovery = LayoutUnits.Button("Wiederherstellungsmodus", false, 42);
+            retry.Visible = recovery.Visible = false;
+            retry.Click += delegate { retryAction(); };
+            recovery.Click += delegate { recoveryAction(); };
+            Controls.AddRange(new Control[] { title, description, retry, recovery });
+            animation.Interval = 33;
+            animation.Tick += delegate { Invalidate(); };
+            VisibleChanged += delegate { Animate(); };
+        }
+
+        public void SetStage(string text)
+        {
+            failure = false; title.Text = "NightFox";
+            description.Text = text; retry.Visible = recovery.Visible = false;
+            clock.Restart(); Arrange(); Animate(); Invalidate();
+        }
+
+        public void ShowFailure(string text)
+        {
+            failure = true; title.Text = "NightFox konnte nicht starten";
+            description.Text = text;
+            retry.Visible = recovery.Visible = true;
+            Arrange(); Animate(); Invalidate(); retry.Focus();
+        }
+
+        void Animate()
+        {
+            if (Visible && motion && !failure) animation.Start(); else animation.Stop();
+        }
+
+        int LogoSize { get { return Math.Max(32, Math.Min(LayoutUnits.Px(150), Math.Min(ClientSize.Width / 4, ClientSize.Height / 4))); } }
+        int CenterY { get { return Math.Max(LogoSize / 2 + LayoutUnits.Px(8), ClientSize.Height / 3); } }
+
+        void Arrange()
+        {
+            if (title == null) return;
+            int w = ClientSize.Width, h = ClientSize.Height;
+            int pad = LayoutUnits.Px(20), available = Math.Max(1, w - 2 * pad);
+            int y = CenterY + LogoSize / 2 + LayoutUnits.Px(18);
+            int titleH = LayoutUnits.Px(failure ? 58 : 44);
+            int descH = Math.Max(LayoutUnits.Px(42), Math.Min(LayoutUnits.Px(failure ? 104 : 50), h - y - titleH - LayoutUnits.Px(failure ? 68 : 16)));
+            title.SetBounds(pad, y, available, titleH);
+            description.SetBounds(pad, title.Bottom + LayoutUnits.Px(4), available, descH);
+            int gap = LayoutUnits.Px(10), width = Math.Max(1, Math.Min(LayoutUnits.Px(225), (available - gap) / 2));
+            int x = (w - width * 2 - gap) / 2, by = Math.Min(description.Bottom + gap, h - LayoutUnits.Px(48));
+            retry.SetBounds(x, by, width, LayoutUnits.Px(40));
+            recovery.SetBounds(x + width + gap, by, width, LayoutUnits.Px(40));
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            float cx = ClientSize.Width / 2f, cy = CenterY;
+            float size = LogoSize, ring = size * .72f;
+            float t = (float)clock.Elapsed.TotalSeconds;
+            using (Pen quiet = new Pen(Color.FromArgb(52, 69, 92, 145), Math.Max(1, LayoutUnits.Px(2))))
+                g.DrawEllipse(quiet, cx - ring, cy - ring, ring * 2, ring * 2);
+            using (Pen accent = new Pen(Color.FromArgb(190, 149, 119, 239), Math.Max(1, LayoutUnits.Px(3))))
+            {
+                accent.StartCap = accent.EndCap = LineCap.Round;
+                g.DrawArc(accent, cx - ring, cy - ring, ring * 2, ring * 2, motion && !failure ? (t * 95f) % 360f : -90f, 83f);
+            }
+            if (logo != null)
+            {
+                float scale = Math.Min(size / logo.Width, size / logo.Height);
+                float iw = logo.Width * scale, ih = logo.Height * scale;
+                GraphicsState saved = g.Save();
+                g.TranslateTransform(cx, cy);
+                // Smooth clockwise turn with the original logo and no resampling
+                // of intermediate frames; static when Windows disables animations.
+                if (motion && !failure) g.RotateTransform((t * 90f) % 360f);
+                g.DrawImage(logo, -iw / 2, -ih / 2, iw, ih);
+                g.Restore(saved);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { animation.Stop(); animation.Dispose(); if (logo != null) logo.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
     internal sealed class WebSurface : IDisposable
     {
         const string Origin = "https://nightfox.local";
@@ -48,7 +175,7 @@ namespace NightFox
         {
             this.request = request; this.failed = failed;
             view.Dock = DockStyle.Fill;
-            view.DefaultBackgroundColor = Color.FromArgb(16, 16, 36);
+            view.DefaultBackgroundColor = Color.FromArgb(16, 17, 30);
             view.AllowExternalDrop = false;
         }
 
@@ -138,6 +265,8 @@ namespace NightFox
     partial class MainForm
     {
         WebSurface modern;
+        StartupSurface startup;
+        bool modernPainted;
         bool modernHandling;
         bool diagnosticBusy;
         volatile bool diagnosticCancelled;
@@ -146,35 +275,74 @@ namespace NightFox
         string testKey = "";
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 512 * 1024, RecursionLimit = 12 };
 
+        void PrepareStartupSurface()
+        {
+            PreferredWindow(1270, 800, 700, 500);
+            shell.Visible = false;
+            startup = new StartupSurface(OpenModern, OpenNativeRecovery);
+            Controls.Add(startup);
+            startup.BringToFront();
+        }
+
+        void OpenNativeRecovery()
+        {
+            if (startup != null) startup.Visible = false;
+            shell.Visible = true;
+            shell.BringToFront();
+            status.Text = "Native recovery mode. Restart NightFox to retry the modern desktop.";
+        }
+
         async void OpenModern()
         {
+            if (IsDisposed || modern != null) return;
+            if (startup == null) PrepareStartupSurface();
+            startup.Visible = true;
+            startup.BringToFront();
+            startup.SetStage("WebView2 wird gestartet ...");
+            shell.Visible = false;
+            modernPainted = false;
+            WebSurface surface = null;
             try
             {
-                PreferredWindow(1270, 800, 700, 500);
-                modern = new WebSurface(ModernCommand, ModernFailed);
-                Controls.Add(modern.Control);
-                modern.Control.BringToFront();
-                modern.Control.Visible = false;
-                await modern.Initialize();
-                if (modern == null || IsDisposed) return;
-                modern.Control.Visible = true;
-                for (int attempt = 0; attempt < 80 && modern != null && !modern.Ready; attempt++)
+                surface = new WebSurface(ModernCommand, ModernFailed);
+                modern = surface;
+                Controls.Add(surface.Control);
+                // Keep the browser visible behind the overlay: its renderer must
+                // run even though the user cannot see the not-yet-ready document.
+                surface.Control.Visible = true;
+                startup.BringToFront();
+                Task initialization = surface.Initialize();
+                if (await Task.WhenAny(initialization, Task.Delay(20000)) != initialization)
+                {
+                    // Observe a later fault even when initialization times out.
+                    initialization.ContinueWith(delegate(Task t) { var ignored = t.Exception; },
+                        TaskContinuationOptions.OnlyOnFaulted);
+                    throw new TimeoutException("WebView2 startup timed out.");
+                }
+                await initialization;
+                if (modern != surface || IsDisposed) return;
+                startup.SetStage("Oberfläche wird geladen ...");
+                for (int attempt = 0; attempt < 120 && modern == surface && !modernPainted; attempt++)
                     await Task.Delay(100);
-                if (modern == null || IsDisposed) return;
-                if (!modern.Ready) { ModernFailed("Desktop UI did not complete its startup handshake."); return; }
-                shell.Visible = false;
-                // Hash only once initially, off the UI thread; recheck every
-                // actual installation or test, not on every page change.
+                if (modern != surface || IsDisposed) return;
+                if (!modernPainted) throw new TimeoutException("NightFox UI did not finish its first render.");
+                startup.Visible = false;
+                surface.Control.BringToFront();
+                surface.Control.Focus();
                 bool verified = await Task.Run(delegate { return MfgProxy.Installed(); });
+                if (modern != surface || IsDisposed) return;
                 if (!diagnosticBusy && installState == "Noch nicht geprüft") installState = verified ? "Verifiziert" : "Nicht installiert / nicht verifiziert";
                 PublishModern();
             }
-            catch (Exception ex) { ModernFailed("WebView2 could not start: " + ex.Message); }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && modern == surface) ModernFailed("WebView2: " + ex.Message);
+            }
         }
 
         void ModernFailed(string error)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || modern == null && startup != null && !startup.Visible) return;
             try
             {
                 Directory.CreateDirectory(Store.LogDir);
@@ -183,14 +351,19 @@ namespace NightFox
             catch (Exception) { }
             if (diagnosticBusy) { diagnosticCancelled = true; EndProcess(tool); }
             WebSurface old = modern;
-            modern = null;
+            modern = null; modernPainted = false;
+            if (startup == null) PrepareStartupSurface();
+            shell.Visible = false;
+            startup.Visible = true;
+            startup.BringToFront();
+            startup.ShowFailure("Die Desktop-Oberfläche konnte nicht geladen werden. Prüfe Microsoft Edge WebView2 Evergreen. " +
+                "Details: launcher-ui.log. Du kannst erneut versuchen oder den Wiederherstellungsmodus öffnen.");
             if (old != null)
             {
-                // Do not dispose inside a WebView2 event callback.
+                // Dispose after the originating WebView2 event has returned.
                 BeginInvoke(new Action(delegate { Controls.Remove(old.Control); old.Dispose(); }));
             }
-            shell.Visible = true;
-            status.Text = error + "\r\nNative recovery mode. Install Microsoft Edge WebView2 Evergreen and restart.";
+            status.Text = error;
         }
 
         static string Tail(string path, int bytes)
@@ -311,6 +484,8 @@ namespace NightFox
                     value.Count != 3 || action == null || key == null || selected == null)
                     throw new ArgumentException("Invalid launcher request");
                 if (action == "ready" || action == "refresh") return;
+                if (action == "ui-painted") { modernPainted = true; return; }
+                if (!modernPainted) throw new InvalidOperationException("Launcher is still initializing.");
                 if (action == "cancel-test")
                 {
                     if (diagnosticBusy) { diagnosticCancelled = true; EndProcess(tool); status.Text = "Cancelling diagnostic..."; }

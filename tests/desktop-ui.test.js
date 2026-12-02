@@ -72,3 +72,17 @@ test('page scroller is bounded and navigation restores scroll position',()=>{
  assert.ok(js.includes('state.scrollByPage[state.page]'));
  assert.ok(js.includes('state.lastBody!==body'));
 });
+
+test('native startup hides legacy controls and waits for a painted desktop',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),js=read('launcher/ui/app.js');
+ assert.ok(launcher.includes('shell.Visible = nativeOnly || playAtOnce'));
+ assert.ok(launcher.includes('PrepareStartupSurface();'));
+ assert.ok(host.includes('class StartupSurface'));
+ assert.ok(host.includes('g.RotateTransform'));
+ assert.ok(host.includes('SystemParametersInfo(0x1042'));
+ assert.ok(host.includes('!modernPainted'));
+ assert.ok(host.includes('startup.Visible = false;'));
+ assert.ok(host.includes('startup.ShowFailure'));
+ assert.ok(js.includes("action:'ui-painted'"));
+ assert.ok(js.includes('window.requestAnimationFrame(()=>window.requestAnimationFrame(painted))'));
+});
