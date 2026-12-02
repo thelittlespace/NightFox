@@ -89,13 +89,22 @@ pub fn commit_mb() -> u64 {
     let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     unsafe { GlobalMemoryStatusEx(&mut status) }.map(|_| status.ullTotalPageFile / (1024 * 1024)).unwrap_or(0)
 }
-pub fn rtx_series(specs: &Specs) -> u32 {
-    specs.gpu.as_ref().filter(|g| g.vendor == "NVIDIA").and_then(|g| {
-        let name = g.name.to_uppercase();
-        let (_, suffix) = name.split_once("RTX")?;
-        suffix.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok()
-    }).unwrap_or(0) / 1000
+pub fn is_rtx(specs:&Specs)->bool {
+    specs.gpu.as_ref().is_some_and(|g|g.vendor=="NVIDIA"&&g.name.to_ascii_uppercase().contains("RTX"))
 }
+pub fn rtx_series(specs:&Specs)->u32{
+    // Do not mistake workstation RTX A/PRO/Quadro models for consumer GeForce series.
+    specs.gpu.as_ref().filter(|g|g.vendor=="NVIDIA").and_then(|g|{
+        let name=g.name.to_ascii_uppercase();
+        if !name.contains("GEFORCE")&&!name.starts_with("NVIDIA RTX "){return None;}
+        if name.contains("QUADRO")||name.contains(" RTX A")||name.contains(" RTX PRO")||name.contains("ADA GENERATION")||name.contains("BLACKWELL GENERATION"){return None;}
+        let (_,suffix)=name.split_once("RTX")?;
+        let digits=suffix.trim_start().chars().take_while(|c|c.is_ascii_digit()).collect::<String>();
+        if digits.len()!=4{return None;}
+        digits.parse::<u32>().ok().filter(|n|(2000..=5999).contains(n))
+    }).unwrap_or(0)/1000
+}
+pub fn legacy_rtx(specs:&Specs)->bool{matches!(rtx_series(specs),2|3)}
 
 /// Windows reports 2=enabled, 1=disabled; absent/default is unknown.
 pub fn hags()->Option<bool>{
@@ -105,4 +114,18 @@ pub fn hags()->Option<bool>{
 pub fn available_commit_mb()->u64{
     let mut status=MEMORYSTATUSEX{dwLength:std::mem::size_of::<MEMORYSTATUSEX>() as u32,..Default::default()};
     unsafe{GlobalMemoryStatusEx(&mut status)}.map(|_|status.ullAvailPageFile/(1024*1024)).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn card(name:&str,vendor:&str)->Specs{Specs{cpu:"test".into(),threads:8,ram_mb:32768,gpu:Some(Gpu{name:name.into(),vendor:vendor.into(),vram_mb:8192}),os:"test".into(),os_build:26000}}
+    #[test]fn consumer_gpu_series_is_not_workstation_name(){
+        assert_eq!(rtx_series(&card("NVIDIA GeForce RTX 2070 SUPER","NVIDIA")),2);
+        assert_eq!(rtx_series(&card("NVIDIA GeForce RTX 3070 Laptop GPU","NVIDIA")),3);
+        assert_eq!(rtx_series(&card("NVIDIA GeForce RTX 4070","NVIDIA")),4);
+        assert_eq!(rtx_series(&card("NVIDIA GeForce RTX 5090","NVIDIA")),5);
+        assert_eq!(rtx_series(&card("NVIDIA RTX 5000 Ada Generation","NVIDIA")),0);
+        assert_eq!(rtx_series(&card("AMD Radeon RX 7900","AMD")),0);
+    }
 }

@@ -33,7 +33,9 @@ if (!(Get-Command node.exe -ErrorAction SilentlyContinue) -or !(Get-Command npm.
     throw 'Node.js 22+ (LTS) and npm are required for NightFox. Install with: winget install OpenJS.NodeJS.LTS'
 }
 if (!(Get-Command cargo.exe -ErrorAction SilentlyContinue)) { throw 'Rust/Cargo is required. Install Rustup and the MSVC C++ build tools.' }
-$nodeMajor = [int](& node.exe -p 'process.versions.node.split(".")[0]')
+$nodeVersion = (& node.exe --version)
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine Node.js version.' }
+if ($nodeVersion -match '^v(\d+)\.') { $nodeMajor = [int]$Matches[1] } else { throw 'Could not determine Node.js version.' }
 if ($LASTEXITCODE -ne 0 -or $nodeMajor -lt 22) { throw 'NightFox requires Node.js 22 or newer.' }
 # Fix the output location even when CARGO_TARGET_DIR is set by the developer.
 $managerTarget = Join-Path $manager 'src-tauri\target'
@@ -41,12 +43,14 @@ $previousTarget = $env:CARGO_TARGET_DIR
 Push-Location $manager
 try {
     $env:CARGO_TARGET_DIR = $managerTarget
+    $ErrorActionPreference = 'Continue'
     & npm.cmd ci
     if ($LASTEXITCODE -ne 0) { throw 'NightFox frontend dependency installation failed.' }
     & npm.cmd run release
     if ($LASTEXITCODE -ne 0) { throw 'NightFox launcher build failed.' }
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
+    $ErrorActionPreference = 'Stop'
     Pop-Location
 }
 $compiled = Join-Path $managerTarget 'release\nightfox.exe'

@@ -55,6 +55,8 @@ pub const NOT_OF_SHADERS: &[&str] = &["VICTORY_DLSS",
     "VICTORY_DLSS_MODE",
     "VICTORY_DLSS_PRESET",
     "VICTORY_FRAMEGEN",
+    "VICTORY_MFG_UNLOCKER",
+    "VICTORY_MFG_WINMM_PROXY",
     "VICTORY_STREAMLINE_DIR",
     "VICTORY_VRAM_BUDGET_MB",
     "VICTORY_FRAME_INTERVAL_MS",
@@ -86,7 +88,11 @@ pub const DEFAULT_CONTROLS: &str = "menu 1B 00\nview 09 00\na 0D 20\nb 08 00\nx 
 pub const OPTIONS: &[(&str, &str, &[&str])] = &[
     ("resolution", "1440", &["1080","1440","3440","4k"]),
     ("dlss", "balanced", &["off","dlaa","quality","balanced","performance"]),
-    ("framegen", "0", &["0","1","3","4","fsr","lossless"]),
+    ("framegen", "0", &["0","1","3","4","5","6","fsr","lossless"]),
+    ("mfg_unlocker", "0", &["0","1"]),
+    ("mfg_loader", "direct", &["direct","winmm"]),
+    ("mfg_game_unlock", "0", &["0","1"]),
+    ("dlss_preset", "default", &["default","e","f","j","k","l","m"]),
     ("display", "fullscreen", &["fullscreen","borderless","windowed"]),
     ("vram", "auto", &["auto","6","8","10","12","16","20","24"]),
     ("textures", "auto", &["auto","sharp","ondemand"]),
@@ -105,7 +111,44 @@ pub fn logs() -> PathBuf { dir().join("logs") }
 pub fn controls() -> PathBuf { dir().join("controls.txt") }
 pub fn cache(c: &Config) -> PathBuf {
     let p = PathBuf::from(get(c,"cache_dir"));
-    if p.is_dir() { p } else { local().join("victory").join("cache") }
+    if p.is_dir() { p } else if get(c,"save_layout")=="vip" {local().join("NightFox").join("cache")} else { local().join("victory").join("cache") }
+}
+pub fn save_dir(c:&Config)->PathBuf{
+    let profile=get(c,"profile");
+    let name=if matches!(profile,"2"|"3"|"4"){format!("data-profile{profile}")}else{"data".to_owned()};
+    let legacy=local().join("victory").join(&name);
+    if get(c,"save_layout")=="vip"{
+        let vip=local().join("NightFox").join(&name);
+        if !vip.is_dir()&&legacy.is_dir(){legacy}else{vip}
+    }else{legacy}
+}
+pub fn vip_exists()->bool{local().join("NightFox").join("launcher.ini").is_file()}
+/// Explicit, backed-up import. The source settings/saves are never modified.
+pub fn import_vip(specs:&Specs,current:&Config)->Result<(Config,String),String>{
+    let source=local().join("NightFox");
+    let raw=fs::read_to_string(source.join("launcher.ini")).map_err(err)?;
+    let mut next=parse(&raw,specs);next.insert("save_layout".into(),"vip".into());
+    // An imported mod setting is a preference, not new consent to load a DLL.
+    next.insert("mfg_unlocker".into(),"0".into());next.insert("mfg_game_unlock".into(),"0".into());
+    if system::legacy_rtx(specs)&&is_dlss_fg(get(&next,"framegen")){next.insert("framegen".into(),"0".into());}
+    let old_controls=read_controls()?;
+    let new_controls=match fs::read_to_string(source.join("controls.txt")){
+        Ok(t)=>{validate_controls(&t)?;t},
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>old_controls.clone(),
+        Err(e)=>return Err(err(e)),
+    };
+    fs::create_dir_all(dir()).map_err(err)?;
+    let backup_root=dir().join("imports");fs::create_dir_all(&backup_root).map_err(err)?;
+    let backup=tempfile::Builder::new().prefix("before-vip-").tempdir_in(backup_root).map_err(err)?.keep();
+    if dir().join("launcher.ini").is_file(){fs::copy(dir().join("launcher.ini"),backup.join("launcher.ini")).map_err(err)?;}
+    else{let text=current.iter().map(|(k,v)|format!("{k}={}\n",encode(v))).collect::<String>();atomic_write(&backup.join("launcher.ini"),&text)?;}
+    atomic_write(&backup.join("controls.txt"),&old_controls)?;
+    atomic_write(&controls(),&new_controls)?;
+    if let Err(e)=save(&next){
+        let restored=atomic_write(&controls(),&old_controls);
+        return Err(format!("Import could not save settings: {e}. Controls rollback: {:?}. Backup: {}",restored,backup.display()));
+    }
+    Ok((next,backup.to_string_lossy().into()))
 }
 pub fn get<'a>(c: &'a Config, key: &str) -> &'a str { c.get(key).map(String::as_str).unwrap_or("") }
 fn decode(s: &str) -> String {
@@ -133,13 +176,15 @@ fn parse(text:&str,specs:&Specs)->Config {
     for line in text.trim_start_matches('\u{feff}').lines() {
         if let Some((k,v)) = line.split_once('=') { if !k.is_empty(){c.insert(k.to_owned(),decode(v));} }
     }
-    let low = specs.gpu.as_ref().is_some_and(|g| g.vram_mb < 11264);
+    let low = specs.gpu.as_ref().is_none_or(|g| g.vram_mb < 11264);
     for (key, default, values) in OPTIONS {
         if !values.contains(&get(&c,key)) {
             let value = if *key == "resolution" && low { "1080" } else if *key == "dlss" && !dlss_ready(&c,specs) { "off" } else { default };
             c.insert((*key).into(), value.into());
         }
     }
+    // Normalize old Lossless Scaling profiles to their actual windowed mode.
+    if get(&c,"framegen")=="lossless"{normalize_change(&mut c,"framegen");}
     c
 }
 pub fn defaults(specs:&Specs)->Config { parse("",specs) }
@@ -158,12 +203,79 @@ pub fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
 }
 pub fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 pub fn validate_setting(key: &str, value: &str) -> Result<(),String> {
-    if OPTIONS.iter().any(|(k,_,v)| *k==key && v.contains(&value)) || (key=="extra" && value.len() <= 16384 && !value.contains('\0')) { Ok(()) }
+    if OPTIONS.iter().any(|(k,_,v)| *k==key && v.contains(&value)) { Ok(()) } else if key=="extra" && value.len()<=16384 && !value.contains('\0') {validate_overrides(value)}
     else { Err(format!("Invalid setting: {key}")) }
 }
-pub fn dlss_ready(c: &Config, specs: &Specs) -> bool {
-    Path::new(get(c,"streamline_dir")).join("sl.interposer.dll").is_file() &&
-      specs.gpu.as_ref().is_none_or(|g| g.vendor == "NVIDIA" && system::rtx_series(specs) > 0)
+pub const DLSS_FILES:&[&str]=&["sl.interposer.dll","sl.common.dll","sl.dlss.dll","nvngx_dlss.dll"];
+pub const FG_FILES:&[&str]=&["sl.dlss_g.dll","sl.reflex.dll","sl.pcl.dll","nvngx_dlssg.dll"];
+pub const FSR_FILES:&[&str]=&["amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_framegeneration_dx12.dll"];
+pub fn missing_files(dir:&Path,files:&[&str])->Vec<String>{
+    files.iter().filter(|n|!dir.join(n).is_file()).map(|n|(*n).to_owned()).collect()
+}
+pub fn find_sdk(p:&Path)->Option<PathBuf>{
+    if !p.is_absolute(){return None;}
+    [p.to_owned(),p.join("bin").join("x64")].into_iter().find(|p|missing_files(p,DLSS_FILES).is_empty())
+}
+pub fn sdk_missing(c:&Config)->Vec<String>{
+    let configured=get(c,"streamline_dir");
+    let p=if configured.is_empty(){
+        std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("streamline"))).unwrap_or_default()
+    }else{PathBuf::from(configured)};
+    let all:Vec<_>=DLSS_FILES.iter().chain(FG_FILES).copied().collect();
+    if !p.is_absolute(){return all.iter().map(|n|(*n).into()).collect();}
+    [p.clone(),p.join("bin").join("x64")].iter().map(|d|missing_files(d,&all)).min_by_key(Vec::len).unwrap_or_default()
+}
+pub fn streamline_dir(c:&Config)->Option<PathBuf>{
+    let configured=get(c,"streamline_dir");
+    if !configured.is_empty(){return find_sdk(Path::new(configured));}
+    let here=std::env::current_exe().ok()?.parent()?.to_owned();
+    find_sdk(&here.join("streamline"))
+}
+pub fn dlss_ready(c:&Config,specs:&Specs)->bool {
+    system::is_rtx(specs)&&streamline_dir(c).is_some()
+}
+pub fn fg_ready(c:&Config,specs:&Specs)->bool{
+    dlss_ready(c,specs)&&streamline_dir(c).is_some_and(|p|missing_files(&p,FG_FILES).is_empty())
+}
+pub fn is_dlss_fg(fg:&str)->bool{matches!(fg,"1"|"3"|"4"|"5"|"6")}
+pub fn multiplier(fg:&str)->u32{if fg=="1"{2}else{fg.parse().unwrap_or(0)}}
+pub fn needs_mfg(c:&Config,specs:&Specs)->bool{
+    get(c,"mfg_unlocker")=="1"&&system::legacy_rtx(specs)&&is_dlss_fg(get(c,"framegen"))&&get(c,"dlss")!="off"
+}
+pub fn can_select_fg(c:&Config,specs:&Specs,fg:&str)->bool{
+    let series=system::rtx_series(specs);
+    is_dlss_fg(fg)&&fg_ready(c,specs)&&get(c,"dlss")!="off"&&
+      (series>=5||(series==4&&fg=="1")||(system::legacy_rtx(specs)&&get(c,"mfg_unlocker")=="1"))
+}
+pub fn fsr_dir(c:&Config,here:&Path)->PathBuf{
+    let p=PathBuf::from(get(c,"fidelityfx_dir"));
+    if p.is_absolute(){p}else{here.join("fidelityfx")}
+}
+pub fn fsr_ready(c:&Config,here:&Path)->bool{missing_files(&fsr_dir(c,here),FSR_FILES).is_empty()}
+pub fn graphics_override_key(k:&str)->String{
+    let k=k.trim().to_ascii_uppercase();
+    if let Some(s)=k.strip_prefix("NIGHTFOX_"){format!("VICTORY_{s}")}else if k.starts_with("VICTORY_"){k}else{format!("VICTORY_{k}")}
+}
+// Graphics selections are the single source of truth. Other expert overrides
+// remain available; do not allow them to silently contradict the UI or opt in to a mod.
+fn managed_graphics_key(k:&str)->bool{
+    matches!(k,"VICTORY_DLSS"|"VICTORY_DLSS_MODE"|"VICTORY_DLSS_PRESET"|"VICTORY_STREAMLINE_DIR"|
+    "VICTORY_FRAMEGEN"|"VICTORY_FRAMEGEN_FRAMES"|"VICTORY_FSR_FRAMEGEN"|"VICTORY_FIDELITYFX_DIR"|
+    "VICTORY_MFG_UNLOCKER"|"VICTORY_MFG_WINMM_PROXY"|"VICTORY_DISPLAY"|"VICTORY_NATIVE_1440P"|
+    "VICTORY_NATIVE_ULTRAWIDE"|"VICTORY_CONSOLE"|"VICTORY_FRAME_INTERVAL_MS")
+}
+pub fn validate_overrides(text:&str)->Result<(),String>{
+    let mut keys=BTreeSet::new();
+    for (i,line) in text.lines().enumerate(){
+        let line=line.trim();if line.is_empty()||line.starts_with('#'){continue;}
+        let (key,_)=line.split_once('=').ok_or_else(||format!("Override line {} must be NAME=value.",i+1))?;
+        let key=key.trim();
+        if key.is_empty()||!key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'){return Err(format!("Invalid override key on line {}.",i+1));}
+        let key=graphics_override_key(key);
+        if managed_graphics_key(&key){return Err(format!("{key} is controlled in Graphics. Remove this override to keep the launch profile consistent."));}
+        if !keys.insert(key.clone()){return Err(format!("Duplicate override {key}."));}
+    }
+    Ok(())
 }
 pub fn validate_controls(text: &str) -> Result<(),String> {
     let names: Vec<_> = DEFAULT_CONTROLS.lines().filter_map(|l| l.split_whitespace().next()).collect();
@@ -191,11 +303,12 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
     if get(c,"dlss")!="off" && dlss_ready(c,specs) {
         put("VICTORY_DLSS","1");
         put("VICTORY_DLSS_MODE",get(c,"dlss"));
-        put("VICTORY_STREAMLINE_DIR",get(c,"streamline_dir"));
-        let series=system::rtx_series(specs);
-        if matches!(fg,"1"|"3"|"4") && series>=4 {
+        if let Some(dir)=streamline_dir(c){put("VICTORY_STREAMLINE_DIR",&dir.to_string_lossy());}
+        put("VICTORY_DLSS_PRESET",get(c,"dlss_preset"));
+        if can_select_fg(c,specs,fg) {
             put("VICTORY_FRAMEGEN","1");
-            if fg!="1" && series>=5 { put("VICTORY_FRAMEGEN_FRAMES",fg); }
+            put("VICTORY_FRAMEGEN_FRAMES",&multiplier(fg).to_string());
+            if needs_mfg(c,specs){put("VICTORY_MFG_UNLOCKER","1");}
         }
     }
     if let Ok(n)=get(c,"vram").parse::<u32>() { put("VICTORY_VRAM_BUDGET_MB",&(n*1024).to_string()); }
@@ -203,7 +316,7 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
     put("VICTORY_AMBIENT",get(c,"ambient"));
     put("VICTORY_DISPLAY",get(c,"display"));
     if get(c,"water")=="nopatches" { put("VICTORY_LEAVE_OUT","02384a60fda6f2d0,731a39171b568298,5dc3b25986622949,6f225b641c5b0708"); }
-    if fg=="fsr" { put("VICTORY_FSR_FRAMEGEN","1"); put("VICTORY_FG_RECT","auto"); put("VICTORY_FG_BARS_CLEAR","1"); }
+    if fg=="fsr" { if let Some(here)=std::env::current_exe().ok().and_then(|p|p.parent().map(Path::to_owned)){put("VICTORY_FIDELITYFX_DIR",&fsr_dir(c,&here).to_string_lossy());} put("VICTORY_FSR_FRAMEGEN","1"); put("VICTORY_FG_RECT","auto"); put("VICTORY_FG_BARS_CLEAR","1"); }
     if fg=="lossless" {
         put("VICTORY_DISPLAY","windowed"); put("VICTORY_TEARING","0"); put("VICTORY_HELPER_PRIORITY","0");
         if get(c,"vram")=="auto" {
@@ -216,8 +329,8 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
     put("VICTORY_GAME_DIR",&exe.parent().unwrap_or(exe).to_string_lossy());
     match get(c,"fps") { "40"=>put("VICTORY_FRAME_INTERVAL_MS","25"),"60"=>put("VICTORY_FRAME_INTERVAL_MS","16.667"),_=>{} }
     let profile=get(c,"profile");
+    if get(c,"save_layout")=="vip" || matches!(profile,"2"|"3"|"4") {put("VICTORY_DATA_DIR",&save_dir(c).to_string_lossy());}
     if matches!(profile,"2"|"3"|"4") {
-        put("VICTORY_DATA_DIR",&local().join("victory").join(format!("data-profile{profile}")).to_string_lossy());
         put("VICTORY_GAMERTAG",&format!("Player {profile}"));
     }
     put("VICTORY_LOG",if get(c,"log")=="warn" {"warn"} else {"info"});
@@ -226,7 +339,8 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
         if let Some((k,v))=line.trim().split_once('=') {
             let k=k.trim().to_ascii_uppercase();
             if k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_') { continue; }
-            let key=if k.starts_with("VICTORY_"){k}else{format!("VICTORY_{k}")};
+            let key=graphics_override_key(&k);
+            if managed_graphics_key(&key){continue;}
             // The same advanced VICTORY_* overrides are intentionally supported.
             put(&key,v.trim());
         }
@@ -235,41 +349,45 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
 }
 
 /// A launch selection must agree with the supported engine modes.
-pub fn validate_launch(c:&Config,specs:&Specs,here:&Path)->Result<(),String> {
+pub fn validate_launch(c:&Config,specs:&Specs,here:&Path)->Result<(),String>{
+    validate_overrides(get(c,"extra"))?;
     let fg=get(c,"framegen");
     let dlss=get(c,"dlss");
-    if dlss!="off" && !dlss_ready(c,specs) {return Err("DLSS requires a compatible NVIDIA card and the Streamline SDK. Select the SDK or turn DLSS off.".into());}
-    if matches!(fg,"1"|"3"|"4") {
-        let series=system::rtx_series(specs);
-        if dlss=="off" || series<4 || (matches!(fg,"3"|"4") && series<5) {
-            return Err("The selected DLSS frame generation mode requires DLSS and a supported RTX GPU.".into());
-        }
-        if get(c,"display")!="fullscreen" {return Err("DLSS frame generation requires fullscreen display mode.".into());}
-        if system::hags()==Some(false) {return Err("Enable hardware-accelerated GPU scheduling in Windows for DLSS frame generation.".into());}
+    if dlss!="off"&&!dlss_ready(c,specs){return Err("DLSS needs a recognized RTX GPU and all four Super Resolution SDK files. Select the Streamline SDK or turn DLSS off.".into());}
+    if is_dlss_fg(fg){
+        if !can_select_fg(c,specs,fg){return Err("Selected DLSS Frame Generation needs the full Streamline SDK, DLSS and a supported RTX profile. RTX 20/30 requires explicit MFG opt-in; RTX 40 supports 2x.".into());}
+        if get(c,"display")!="fullscreen"{return Err("DLSS Frame Generation requires fullscreen display mode.".into());}
+        if system::hags()==Some(false){return Err("Enable hardware-accelerated GPU scheduling in Windows for DLSS Frame Generation.".into());}
+        let env=environment(c,specs,Path::new(get(c,"game_exe")));
+        let on=|key:&str|env.get(key).is_some_and(|v|v.trim()=="1");
+        if !on("VICTORY_THIN")&&!on("VICTORY_ASYNC_SUBMIT"){return Err("DLSS Frame Generation requires ordered submissions (THIN or ASYNC_SUBMIT).".into());}
+        if on("VICTORY_STREAMLINE_PRESENT"){return Err("STREAMLINE_PRESENT conflicts with DLSS Frame Generation.".into());}
     }
     if fg=="fsr" {
-        if get(c,"resolution")!="1080" && dlss=="off" {return Err("FSR 3 frame generation on Series X requires DLSS upscaling. Use Series S or enable DLSS.".into());}
-        let sdk=here.join("fidelityfx");
-        if !["amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_framegeneration_dx12.dll"].iter().all(|n|sdk.join(n).is_file()){
-            return Err("FSR 3 needs the two AMD FidelityFX SDK libraries in the fidelityfx folder next to victory.exe.".into());
-        }
+        if get(c,"resolution")!="1080"&&dlss=="off"{return Err("FSR 3 on Series X needs DLSS upscaling. Choose Series S or enable DLSS.".into());}
+        if !fsr_ready(c,here){return Err(format!("Missing AMD FidelityFX SDK files: {}",missing_files(&fsr_dir(c,here),FSR_FILES).join(", ")));}
     }
-    if matches!(fg,"fsr"|"lossless") && matches!(dlss,"quality"|"dlaa") {
+    if fg=="lossless"&&get(c,"display")!="windowed"{return Err("Lossless Scaling requires windowed mode.".into());}
+    if matches!(fg,"fsr"|"lossless")&&matches!(dlss,"quality"|"dlaa"){
         return Err("Use DLSS Balanced, Performance or Off with the selected frame generation mode.".into());
     }
     Ok(())
 }
-pub fn normalize_change(c:&mut Config,key:&str) {
-    if matches!(key,"framegen"|"dlss") && matches!(get(c,"framegen"),"fsr"|"lossless") && matches!(get(c,"dlss"),"quality"|"dlaa"){
+pub fn normalize_change(c:&mut Config,key:&str){
+    if matches!(key,"framegen"|"dlss")&&matches!(get(c,"framegen"),"fsr"|"lossless")&&matches!(get(c,"dlss"),"quality"|"dlaa"){
         c.insert("dlss".into(),"balanced".into());
     }
-    if key=="dlss" && get(c,"dlss")=="off" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+    if key=="dlss"&&get(c,"dlss")=="off"&&is_dlss_fg(get(c,"framegen")){
         c.insert("framegen".into(),"0".into());
     }
-    if key=="framegen" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+    if key=="framegen"&&is_dlss_fg(get(c,"framegen")){
         c.insert("display".into(),"fullscreen".into());
     }
-    if key=="display" && get(c,"display")!="fullscreen" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+    if key=="display"&&get(c,"display")!="fullscreen"&&is_dlss_fg(get(c,"framegen")){
+        c.insert("framegen".into(),"0".into());
+    }
+    if matches!(key,"framegen"|"display")&&get(c,"framegen")=="lossless"{c.insert("display".into(),"windowed".into());}
+    if (key=="resolution"||key=="dlss")&&get(c,"framegen")=="fsr"&&get(c,"resolution")!="1080"&&get(c,"dlss")=="off"{
         c.insert("framegen".into(),"0".into());
     }
 }
@@ -308,6 +426,56 @@ mod tests {
         assert!(validate_controls("a 20\na 21").is_err());
         assert!(validate_controls("deadzone 1").is_err());
         assert!(validate_controls("sensitivity NaN").is_err());
+    }
+    #[test] fn override_validation_is_consistent(){
+        assert!(validate_overrides("# comment\nTHIN=1\nNIGHTFOX_GUARD_HOT=50").is_ok());
+        assert!(validate_overrides("NIGHTFOX_FRAMEGEN=1").is_err());
+        assert!(validate_overrides("VICTORY_MFG_UNLOCKER=1").is_err());
+        assert!(validate_overrides("THIN=1\nVICTORY_THIN=0").is_err());
+    }
+    #[test] fn sdk_resolves_root_and_reports_missing_plugins(){
+        let d=tempfile::tempdir().unwrap();
+        let bin=d.path().join("bin").join("x64");fs::create_dir_all(&bin).unwrap();
+        for n in DLSS_FILES{fs::write(bin.join(n),"fixture").unwrap();}
+        assert_eq!(find_sdk(d.path()),Some(bin.clone()));
+        assert_eq!(missing_files(&bin,FG_FILES).len(),FG_FILES.len());
+        fs::remove_file(bin.join("sl.dlss.dll")).unwrap();
+        assert!(find_sdk(d.path()).is_none());
+    }
+    #[test] fn all_frame_generation_multipliers(){
+        for n in ["1","3","4","5","6"]{assert!(is_dlss_fg(n));assert!((2..=6).contains(&multiplier(n)));}
+        assert!(!is_dlss_fg("fsr"));
+        let mut c=Config::from([("framegen".into(),"lossless".into()),("display".into(),"fullscreen".into())]);
+        normalize_change(&mut c,"framegen");assert_eq!(get(&c,"display"),"windowed");
+    }
+    #[test] fn all_declared_setting_values_are_validated(){
+        for (key,default,values) in OPTIONS{
+            assert!(values.contains(default),"{key}");
+            for value in *values{assert!(validate_setting(key,value).is_ok(),"{key}={value}");}
+            assert!(validate_setting(key,"not-a-setting").is_err(),"{key}");
+        }
+    }
+    #[test] fn effective_fg_matrix_and_sdk_flags(){
+        let d=tempfile::tempdir().unwrap();
+        for n in DLSS_FILES.iter().chain(FG_FILES){fs::write(d.path().join(n),"fixture").unwrap();}
+        for series in [2,3,4,5]{
+            let specs=Specs{cpu:"test".into(),threads:8,ram_mb:32768,gpu:Some(system::Gpu{name:format!("NVIDIA GeForce RTX {}070",series),vendor:"NVIDIA".into(),vram_mb:8192}),os:"test".into(),os_build:26000};
+            let mut c=defaults(&specs);
+            c.insert("streamline_dir".into(),d.path().to_string_lossy().into());
+            c.insert("dlss".into(),"balanced".into());
+            for opt_in in ["0","1"]{
+                c.insert("mfg_unlocker".into(),opt_in.into());
+                for fg in ["0","1","3","4","5","6"]{
+                    c.insert("framegen".into(),fg.into());
+                    let env=environment(&c,&specs,Path::new(r"C:\Game\game.exe"));
+                    let supported=fg!="0"&&(series==5||(series==4&&fg=="1")||(series<=3&&opt_in=="1"));
+                    assert_eq!(env.get("VICTORY_FRAMEGEN").map(String::as_str)==Some("1"),supported,"series {series}, fg {fg}, opt-in {opt_in}");
+                    assert_eq!(env.get("VICTORY_MFG_UNLOCKER").map(String::as_str)==Some("1"),supported&&series<=3&&opt_in=="1");
+                    if supported{assert_eq!(env.get("VICTORY_FRAMEGEN_FRAMES"),Some(&multiplier(fg).to_string()));}
+                    assert!(!env.contains_key("VICTORY_MFG_WINMM_PROXY"));
+                }
+            }
+        }
     }
     #[test] fn setting_validation() {
         assert!(validate_setting("resolution","3440").is_ok());

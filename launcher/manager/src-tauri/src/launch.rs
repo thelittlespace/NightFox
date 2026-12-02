@@ -1,4 +1,4 @@
-use crate::{config::{self, Config, err, get},system::Specs};
+use crate::{config::{self, Config, err, get},system::Specs,mfg};
 use serde::Serialize;
 use sha2::{Digest,Sha256};
 use std::{
@@ -104,11 +104,14 @@ pub fn engine_path(here:&Path,diag:bool)->PathBuf{
 fn command(engine:&Path,env:&BTreeMap<String,String>)->Command{
     let mut c=Command::new(engine);
     c.current_dir(engine.parent().unwrap_or(engine)).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for(key,_)in std::env::vars_os(){if key.to_string_lossy().to_ascii_uppercase().starts_with("VICTORY_"){c.env_remove(key);}}
+    for(key,_)in std::env::vars_os(){if ["VICTORY_","NIGHTFOX_","RTX_MFG_"].iter().any(|prefix|key.to_string_lossy().to_ascii_uppercase().starts_with(prefix)){c.env_remove(key);}}
     c.envs(env);c
 }
 fn process(app:&AppHandle,run:&Arc<Run>,engine:&Path,args:&[&str],env:&BTreeMap<String,String>,log:&Path,stage:&str,priority:&str)->Result<(),String>{
-    let title=match stage{"shaders"=>"Translating shaders","warm"=>"Compiling pipelines","agility"=>"Installing Direct3D 12 runtime",_=>"Starting game"};
+    process_in(app,run,engine,args,env,log,stage,priority,None)
+}
+fn process_in(app:&AppHandle,run:&Arc<Run>,engine:&Path,args:&[&str],env:&BTreeMap<String,String>,log:&Path,stage:&str,priority:&str,working_dir:Option<&Path>)->Result<(),String>{
+    let title=match stage{"shaders"=>"Translating shaders","warm"=>"Compiling pipelines","agility"=>"Installing Direct3D 12 runtime","mfg-install"=>"Verifying MFG Unlocker","mfg-test"=>"Strict MFG GPU test","dlss-test"=>"Streamline diagnostics",_=>"Starting game"};
     run.stage(app,stage,title)?;
     let writer=Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(log).map_err(err)?));
     writeln!(writer.lock().unwrap(),"> {} {}",engine.file_name().unwrap_or_default().to_string_lossy(),args.join(" ")).map_err(err)?;
@@ -117,7 +120,8 @@ fn process(app:&AppHandle,run:&Arc<Run>,engine:&Path,args:&[&str],env:&BTreeMap<
         let mut i=run.inner.lock().unwrap();
         if i.cancelled{return Err("Cancelled".into());}
         if stage=="warm" && i.skip {i.stage.clear();i.snapshot.can_skip=false;return Ok(());}
-        let mut c=command(engine,env).args(args).spawn().map_err(|e|format!("Could not start {stage}: {e}; see {}",log.display()))?;
+        let mut cmd=command(engine,env);if let Some(dir)=working_dir{cmd.current_dir(dir);}
+        let mut c=cmd.args(args).spawn().map_err(|e|format!("Could not start {stage}: {e}; see {}",log.display()))?;
         if stage=="run"{
             use windows::Win32::{Foundation::HANDLE,System::Threading::{SetPriorityClass,ABOVE_NORMAL_PRIORITY_CLASS,HIGH_PRIORITY_CLASS,NORMAL_PRIORITY_CLASS}};
             let p=match priority{"above"=>ABOVE_NORMAL_PRIORITY_CLASS,"high"=>HIGH_PRIORITY_CLASS,_=>NORMAL_PRIORITY_CLASS};
@@ -219,6 +223,9 @@ pub fn play(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path)->Res
     fs::create_dir_all(config::logs()).map_err(err)?;
     // The engine uses its own defaults if controls.txt is absent. Never race a live save.
     let env=config::environment(c,specs,exe);let mut tools=env.clone();
+    // Shader and warm-up commands must not load optional third-party MFG code.
+    tools.remove("VICTORY_MFG_UNLOCKER");tools.remove("VICTORY_MFG_WINMM_PROXY");
+    if config::needs_mfg(c,specs){mfg::verify()?; check_mfg_engine(&engine)?;}
     if specs.gpu.as_ref().is_none_or(|g|g.vendor!="AMD"){tools.insert("VICTORY_HOST_WAVE".into(),"32".into());}
     let stamp_file=config::dir().join("nightfox-prepared.txt");
     let key=stamp(&engine,exe,&tools)?;
@@ -236,7 +243,45 @@ pub fn play(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path)->Res
     let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_millis();
     let log=config::logs().join(format!("nightfox-run-{now}.log"));
     let console=if get(c,"resolution")=="1080"{"series-s"}else{"series-x"};
-    process(app,run,&engine,&["run",&exe.to_string_lossy(),"--console",console,"--execute"],&env,&log,"run",get(c,"priority"))
+    if config::needs_mfg(c,specs){
+        let session=mfg::prepare(c,specs,&engine,&env)?;
+        let result=process_in(app,run,&session.engine,&["run",&exe.to_string_lossy(),"--console",console,"--execute"],&session.env,&log,"run",get(c,"priority"),engine.parent());
+        session.collect_logs();result
+    }else{process(app,run,&engine,&["run",&exe.to_string_lossy(),"--console",console,"--execute"],&env,&log,"run",get(c,"priority"))}
+}
+pub fn check_mfg_engine(engine:&Path)->Result<(),String>{
+    let output=command(engine,&BTreeMap::new()).args(["upscaler-check","--help"]).output().map_err(err)?;
+    if !output.status.success()||!String::from_utf8_lossy(&output.stdout).contains("--require-mfg"){
+        return Err("The installed engine has no MFG support. Rebuild the full package with -Package, not only -UpdateLauncher.".into());
+    }
+    Ok(())
+}
+pub fn install_mfg(app:&AppHandle,run:&Arc<Run>,here:&Path)->Result<(),String>{
+    let engine=engine_path(here,false);check_mfg_engine(&engine)?;mfg::check_cache_location()?;
+    fs::create_dir_all(config::logs()).map_err(err)?;
+    let log=config::logs().join("get-mfg.log");fs::write(&log,"").map_err(err)?;
+    process(app,run,&engine,&["get-mfg"],&BTreeMap::new(),&log,"mfg-install","normal")?;
+    mfg::verify()
+}
+pub fn probe(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path,strict:bool)->Result<(),String>{
+    config::validate_launch(c,specs,here)?;
+    if get(c,"dlss")=="off"{return Err("Enable DLSS before running a Streamline GPU test.".into());}
+    let engine=engine_path(here,get(c,"build")=="diag");
+    fs::create_dir_all(config::logs()).map_err(err)?;
+    let log=config::logs().join(if strict{"mfg-test.log"}else{"dlss-test.log"});
+    fs::write(&log,"").map_err(err)?;
+    let env=config::environment(c,specs,Path::new(get(c,"game_exe")));
+    if strict{
+        check_mfg_engine(&engine)?;
+        let session=mfg::prepare(c,specs,&engine,&env)?;
+        let result=process_in(app,run,&session.engine,&["upscaler-check","--require-mfg","--output","1920x1080"],&session.env,&log,"mfg-test","normal",engine.parent());
+        session.collect_logs();result
+    }else{
+        let mut env=env;env.remove("VICTORY_MFG_UNLOCKER");env.remove("VICTORY_MFG_WINMM_PROXY");
+        let mut args=vec!["upscaler-check","--device","--output","1920x1080"];
+        if config::is_dlss_fg(get(c,"framegen"))&&!crate::system::legacy_rtx(specs){args.push("--present");}
+        process(app,run,&engine,&args,&env,&log,"dlss-test","normal")
+    }
 }
 #[cfg(test)]
 mod tests{
