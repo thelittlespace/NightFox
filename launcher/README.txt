@@ -128,3 +128,10 @@ the total is unknown and a measured count/percentage only when available.
 For UI-only development updates on the same compatible engine, run
 scripts\build-launcher.ps1 -UpdateLauncher with NightFox closed. This refreshes
 the existing unpacked package without rebuilding the engine or the ZIP.
+
+Full package rebuilds now stage all files and the ZIP before publication. A
+previous unpacked package and ZIP are kept in timestamped .backup-* siblings
+under target/; local SDKs, manually added config files and mods remain there.
+The new package is deliberately clean; copy only your own needed trusted files
+back after reviewing them. Backups may be removed manually after checking the
+new package. Your AppData settings and saves are not moved or deleted.

@@ -28,6 +28,9 @@ jobs:
       - name: MFG launcher and installer regression tests
         shell: powershell
         run: .\scripts\test-mfg.ps1
+      - name: Package publication and rollback regression tests
+        shell: powershell
+        run: .\scripts\test-package-transaction.ps1
       - name: Launcher layout and DPI smoke tests
         shell: powershell
         run: .\scripts\test-launcher-layout.ps1

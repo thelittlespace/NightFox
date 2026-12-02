@@ -10,6 +10,7 @@ if ($Package -and $UpdateLauncher) { throw 'Choose -Package or -UpdateLauncher, 
 if ($NativeOnly -and $UpdateLauncher) { throw '-UpdateLauncher requires the desktop build.' }
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'package-transaction.ps1')
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "No $csc (the .NET Framework 4 compiler)." }
 $out = Join-Path $repo 'target\launcher'
@@ -65,34 +66,53 @@ if ($UpdateLauncher) {
 if ($Package) {
     # The layer, built here so that no path of this PC is left in the program (the compiler writes source paths
     # into it for its error messages): into a target folder of its own, so the usual one keeps its build.
+    $previousRustFlags = $env:RUSTFLAGS
     $env:RUSTFLAGS = "--remap-path-prefix=$($env:USERPROFILE)=~ --remap-path-prefix=$repo=. -C target-cpu=x86-64-v3"
     Push-Location $repo
     # (cargo writes its progress to the error stream: that must not end this script)
     $ErrorActionPreference = 'Continue'
     try { & cargo build --profile dist --locked -p nightfox-engine --target-dir (Join-Path $repo 'target\dist'); $built = $LASTEXITCODE }
-    finally { Pop-Location; Remove-Item Env:RUSTFLAGS; $ErrorActionPreference = 'Stop' }
+    finally { Pop-Location; $env:RUSTFLAGS = $previousRustFlags; $ErrorActionPreference = 'Stop' }
     if ($built -ne 0) { throw 'the layer did not build' }
     $victory = Join-Path $repo 'target\dist\dist\nightfox-engine.exe'
     $dir = Join-Path $repo 'target\nightfox-windows-x64'
-    Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    Copy-Item $exe, $victory $dir
-    if (!$NativeOnly) {
-        foreach ($name in $webNames) { Copy-Item -LiteralPath (Join-Path $out $name) -Destination $dir }
-        Copy-Item -LiteralPath (Join-Path $out 'NightFox.exe.config') -Destination $dir
-        Get-ChildItem -LiteralPath $web -Filter 'WebView2-*.txt' | Copy-Item -Destination $dir
-    }
-    Copy-Item (Join-Path $repo 'launcher\VIP-ORIGIN.md') $dir
-    Copy-Item (Join-Path $repo 'launcher\README.txt') $dir
-    Copy-Item (Join-Path $repo 'LICENSE') $dir
-    Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $dir
-    Copy-Item -Recurse $brand (Join-Path $dir 'branding')
-    # Windows-10-Patch: the Agility SDK runtime beside nightfox-engine.exe (see apps\victory\src\agility.rs)
-    $agility = Join-Path $repo 'agility\D3D12'
-    if (Test-Path $agility) { Copy-Item -Recurse $agility $dir }
     $zip = "$dir.zip"
-    Remove-Item $zip -ErrorAction SilentlyContinue
-    Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip
+    $stage = $dir + '.stage-' + [Guid]::NewGuid().ToString('N')
+    $stageZip = "$stage.zip"
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        Copy-Item $exe, $victory $stage
+        if (!$NativeOnly) {
+            foreach ($name in $webNames) { Copy-Item -LiteralPath (Join-Path $out $name) -Destination $stage }
+            Copy-Item -LiteralPath (Join-Path $out 'NightFox.exe.config') -Destination $stage
+            Get-ChildItem -LiteralPath $web -Filter 'WebView2-*.txt' | Copy-Item -Destination $stage
+        }
+        Copy-Item (Join-Path $repo 'launcher\VIP-ORIGIN.md') $stage
+        Copy-Item (Join-Path $repo 'launcher\README.txt') $stage
+        Copy-Item (Join-Path $repo 'LICENSE') $stage
+        Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage
+        Copy-Item -Recurse $brand (Join-Path $stage 'branding')
+        # Only the repository's configured Agility SDK is included in a clean
+        # release. Manually installed SDKs/configs remain in the old backup.
+        $agility = Join-Path $repo 'agility\D3D12'
+        if (Test-Path $agility) { Copy-Item -Recurse $agility $stage }
+        foreach ($required in @('NightFox.exe','nightfox-engine.exe','LICENSE','README.txt')) {
+            if (![IO.File]::Exists((Join-Path $stage $required))) { throw "Missing package file: $required" }
+        }
+        if (!$NativeOnly) {
+            foreach ($required in ($webNames + @('NightFox.exe.config'))) {
+                if (![IO.File]::Exists((Join-Path $stage $required))) { throw "Missing desktop package file: $required" }
+            }
+        }
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $stageZip
+        if ((Get-Item -LiteralPath $stageZip).Length -le 0) { throw 'Empty ZIP package.' }
+        Publish-NightFoxPackage -StagedDirectory $stage -StagedZip $stageZip -Directory $dir -Zip $zip
+    } finally {
+        # Delete only the uniquely named scratch paths from this invocation.
+        # The previous package and its backup are never touched here.
+        if ([IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        if ([IO.File]::Exists($stageZip)) { Remove-Item -LiteralPath $stageZip -Force -ErrorAction SilentlyContinue }
+    }
     # Avoid the unavailable Get-FileHash cmdlet on some Windows installations.
     Get-ChildItem $dir, $zip | Where-Object { -not $_.PSIsContainer } | ForEach-Object {
         $stream = [IO.File]::OpenRead($_.FullName)
