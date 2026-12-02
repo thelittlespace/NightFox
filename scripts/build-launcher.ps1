@@ -1,10 +1,11 @@
 # Builds the launcher (launcher\Launcher.cs) into target\launcher\NightFox.exe with the C# compiler of the
-# .NET Framework that Windows 10 and 11 have; nothing to install.
+# .NET Framework 4.8. The desktop build restores the pinned WebView2 SDK;
+# -NativeOnly builds the old recovery UI without downloading the SDK.
 #   .\scripts\build-launcher.ps1
 #   .\scripts\build-launcher.ps1 -Package     also builds nightfox-engine.exe (profile dist: one optimized unit, x86-64-v3; without this PC's paths in it)
 #                                             and puts both, a README.txt and the licence into
 #                                             target\nightfox-windows-x64 and its .zip
-param([switch]$Package)
+param([switch]$Package, [switch]$NativeOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -16,8 +17,27 @@ $brand = Join-Path $repo 'branding'
 $icon = Join-Path $brand 'favicon.ico'
 $logo = Join-Path $brand 'icon.png'
 $wordmark = Join-Path $brand 'nightfox.png'
-& $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$exe" "-win32icon:$icon" "-resource:$logo,NightFox.Icon" "-resource:$wordmark,NightFox.Logo" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs')
+$compilerArgs = @('-nologo','-target:winexe','-platform:x64','-optimize+',"-out:$exe","-win32icon:$icon",
+    "-resource:$logo,NightFox.Icon","-resource:$wordmark,NightFox.Logo","-resource:$icon,NightFox.Favicon",
+    '-r:System.dll','-r:System.Drawing.dll','-r:System.Windows.Forms.dll',(Join-Path $repo 'launcher\Launcher.cs'))
+$webNames = @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')
+$web = Join-Path $repo 'target\webview2-sdk'
+if (!$NativeOnly) {
+    & (Join-Path $PSScriptRoot 'restore-webview2.ps1') -Out $web
+    $compilerArgs += @('-define:NIGHTFOX_WEBVIEW','-r:System.Web.Extensions.dll',
+        "-r:$(Join-Path $web $webNames[0])","-r:$(Join-Path $web $webNames[1])",
+        (Join-Path $repo 'launcher\ModernLauncher.cs'))
+    foreach ($name in @('index.html','nebula.css','nightfox.css','icons.js','render-state.js','app.js')) {
+        $asset = Join-Path (Join-Path $repo 'launcher\ui') $name
+        $compilerArgs += "-resource:$asset,NightFox.Web.$name"
+    }
+}
+& $csc @compilerArgs
 if ($LASTEXITCODE -ne 0) { throw 'the launcher did not compile' }
+if (!$NativeOnly) {
+    foreach ($name in $webNames) { Copy-Item -LiteralPath (Join-Path $web $name) -Destination $out -Force }
+    Copy-Item -LiteralPath (Join-Path $repo 'launcher\NightFox.exe.config') -Destination $out -Force
+}
 "built $exe"
 if ($Package) {
     # The layer, built here so that no path of this PC is left in the program (the compiler writes source paths
@@ -34,6 +54,12 @@ if ($Package) {
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item $exe, $victory $dir
+    if (!$NativeOnly) {
+        foreach ($name in $webNames) { Copy-Item -LiteralPath (Join-Path $out $name) -Destination $dir }
+        Copy-Item -LiteralPath (Join-Path $out 'NightFox.exe.config') -Destination $dir
+        Get-ChildItem -LiteralPath $web -Filter 'WebView2-*.txt' | Copy-Item -Destination $dir
+    }
+    Copy-Item (Join-Path $repo 'launcher\VIP-ORIGIN.md') $dir
     Copy-Item (Join-Path $repo 'launcher\README.txt') $dir
     Copy-Item (Join-Path $repo 'LICENSE') $dir
     Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $dir

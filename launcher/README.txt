@@ -1,4 +1,4 @@
-NightFox (pre-release)
+NightFox Desktop (VIP-derived preview)
 ======================
 
 A compatibility layer that runs one Xbox Series title on Windows.
@@ -22,18 +22,20 @@ Windows 11, 1440p, Series X profile, DLSS Quality.
 
 Start
 -----
-1. Unpack the .zip anywhere. Keep NightFox.exe and nightfox-engine.exe together.
+1. Unpack the entire ZIP anywhere, including the WebView2 DLLs and config.
+   Microsoft Edge WebView2 Evergreen Runtime and .NET Framework 4.8 are required for the desktop UI.
+   NightFox.exe --native opens the native recovery UI.
 2. Start NightFox.exe. Windows may warn about an unknown publisher (the
    programs are not signed): "More info" > "Run anyway". You can build both
    programs yourself from the source instead (see the repository's README).
-3. First start: choose the folder that holds your copy of the title. This is
-   asked once. A shortcut "NightFox" is put on the desktop.
+3. In Einrichtung, choose the folder holding your own copy of the title.
+   Create a desktop shortcut under System & Profile if wanted.
    "Cache folder" (optional): where the translated shaders and compiled
    pipelines are kept (several GB). The default is on drive C:; choose a
    folder on another drive if C: is short of room. They are made again
    there on the next start.
-4. Choose your settings and press Play.
-   "Recommended settings" (top right) checks this PC: graphics card and
+4. Choose Graphics, Frame Generation, Performance and System settings, then press Spielen.
+   "Empfohlene Einstellungen" in Einrichtung checks this PC: graphics card and
    its memory, monitor resolution and refresh rate, RAM, processor threads
    and Windows' GPU scheduling. It shows what it found and what it would
    set, and sets it only if you agree. Measured on one PC (RTX 4070 SUPER
@@ -95,3 +97,12 @@ licensing and original NightFox brand assets. Existing launcher.ini and controls
 are read from the previous Foxhound directory when needed. The MFG cache is under
 %LOCALAPPDATA%\NightFox\mfg-unlocker\v1.7.2. The Graphics & MFG, Performance and
 System tabs use the same settings in the launcher and F1 menu.
+
+MFG Control Center
+------------------
+Enable the optional MFG Unlocker on RTX 20/30, select WinMM or Direct, and configure
+DLSS and Streamline. Installieren / pruefen verifies the pinned DLL without launching
+the game. GPU-Test starten runs the strict 1920x1080 probe for the selected multiplier
+and method. A pass refers only to the synthetic test, not gameplay. Logs are local:
+%LOCALAPPDATA%\NightFox\logs\get-mfg.log and mfg-test.log. In game, Backspace opens
+the mod menu; use Follow game for the launcher multiplier.

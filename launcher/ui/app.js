@@ -8,7 +8,7 @@ function esc(v){return String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&l
 function btn(action,label,icon='',primary=false,disabled=false){return '<button data-action="'+esc(action)+'" class="'+(primary?'primary':'quiet')+'" '+(disabled?'disabled':'')+'>'+(icon?nebulaIcon(icon):'')+esc(label)+'</button>';}
 function nav(page){state.page=Object.hasOwn(pages,page)?page:'home';document.documentElement.dataset.page=state.page;render();}
 function send(action,key='',value=''){if(!bridge||state.pending)return;state.pending=true;setBusy();bridge.postMessage(JSON.stringify({action,key,value}));}
-function setBusy(){document.querySelectorAll('button[data-action],select,textarea').forEach(el=>{if(state.pending){el.dataset.wasDisabled=el.disabled?'1':'0';el.disabled=true;}});}
+function setBusy(){const active=state.pending||state.data?.busy;document.querySelectorAll('button[data-action],button[data-mult],select,textarea').forEach(el=>{if(active&&!(state.data?.diagnosticBusy&&!state.pending&&['cancel-test','logs','proxy-logs','refresh'].includes(el.dataset.action)))el.disabled=true;});}
 function row(label,value,cls=''){return '<div class="checkrow"><span>'+esc(label)+'</span><span class="checkstate '+cls+'">'+esc(value)+'</span></div>';}
 function metric(label,value,cls=''){return '<div class="metric"><small>'+esc(label)+'</small><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
 function pathCard(title,path,action,desc){return '<div class="panel"><div class="pathrow"><div><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p></div>'+btn(action,'Auswählen','setup')+'</div><div class="path">'+esc(path||'Nicht eingerichtet')+'</div></div>';}
@@ -38,7 +38,7 @@ function render(){
   body='<div class="panel"><span class="eyebrow">EXPERIMENTELLE FRAME GENERATION</span><h2 style="margin-top:10px">MFG Control Center</h2><p>Die Anzeige eines Multiplikators bestätigt noch keine erzeugten Bilder. Prüfe die tatsächliche Ausgabe mit dem GPU-Test.</p>'+
     '<div class="metrics">'+metric('GPU',legacy?'RTX 20/30':d.gpu||'Unbekannt')+metric('Unlocker',d.installState,d.installState==='Verifiziert'?'good':'warn')+metric('Test',d.testState||'Nicht geprüft')+'</div>'+
     (legacy?'<div class="multipliers" aria-label="MFG-Multiplikator">'+choices.map(n=>'<button data-mult="'+n+'" aria-pressed="'+(mult===n)+'" class="'+(mult===n?'selected':'')+'" '+(!active||!d.streamline||d.dlssOff?'disabled':'')+'>'+n+'×</button>').join('')+'</div>':'')+
-    '<div class="actions">'+btn('install-mfg','Installieren / prüfen','download',false,!legacy||!active||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.busy)+'</div></div>'+
+    '<div class="actions">'+btn('install-mfg','Installieren / prüfen','download',false,!legacy||!active||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.busy)+(d.diagnosticBusy?btn('cancel-test','Abbrechen','stop'): '')+'</div></div>'+
     (legacy?'<div class="callout">WinMM nutzt den dokumentierten Proxy-Ladeweg. Direct ist als Alternative verfügbar. In der Mod-Oberfläche (Backspace) „Follow game“ auswählen; höhere Multiplikatoren sind experimentell.</div>':'<div class="callout">Die optionale Legacy-Mod ist nur für erkannte GeForce RTX 20/30 vorgesehen. Native Frame Generation und FSR bleiben GPU-abhängig verfügbar.</div>')+
     optPanel(1,'Frame Generation & Ladeweg')+'<div class="panel"><h2>Voraussetzungen</h2>'+readyRows(d)+row('DLSS',d.dlssOff?'Aus':'Aktiviert',d.dlssOff?'warn':'good')+row('MFG-Plugins',d.mfgMissing||'Vorhanden',d.mfgMissing?'warn':'good')+row('Ladeweg',d.loader)+row('Letzter GPU-Test',d.testState||'Nicht ausgeführt')+'</div>';
  }else if(state.page==='performance'){body=optPanel(2,'Rendering & Speicher');}
@@ -46,7 +46,7 @@ function render(){
  else{body='<div class="panel"><h2>Diagnose & Protokolle</h2><p>Die Protokolle werden ausschließlich lokal gespeichert. Die Prüfung führt keinen Spielstart aus.</p><div class="actions">'+btn('refresh','Aktualisieren','refresh')+btn('logs','Logs öffnen','logs')+btn('proxy-logs','WinMM-Ordner','storage')+'</div><div class="path">'+esc(d.logDir)+'</div></div><div class="panel"><h2>MFG-Installation</h2><pre class="log">'+esc(d.installLog||'Noch kein Installationsprotokoll.')+'</pre></div><div class="panel"><h2>Letzter GPU-Test</h2><pre class="log">'+esc(d.testLog||'Noch kein GPU-Test durchgeführt.')+'</pre></div><div class="panel"><h2>Letzter Spielstart</h2><pre class="log">'+esc(d.gameLog||'Noch kein Spielprotokoll.')+'</pre></div>';}
  root.innerHTML=body;
  restoreRenderState(root,state,scope);$('main').scrollTop=scope?scroll:0;
- if(state.pending)setBusy();
+ setBusy();
 }
 for(const el of document.querySelectorAll('#nav button')){const key=el.dataset.page;const text=el.textContent;el.setAttribute('aria-label',text);el.title=text;el.innerHTML=nebulaIcon(pages[key][2])+'<span class="navtext">'+esc(text)+'</span>';}
 document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,'',action==='save-extra'?$('extra')?.value||'':'');}});
