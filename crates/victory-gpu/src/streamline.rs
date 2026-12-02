@@ -2173,11 +2173,11 @@ fn shut_down(force: bool) -> Option<(String, bool)> {
     // A successful plan means slInit completed, even if no device was made.
     PLAN.get()?;
     let sl = SL.get()?;
-    if CHECK_DEVICE.load(Relaxed) {
-        if let Some(host) = crate::host::host() {
-            resizing();
-            host.drop_presenter();
-        }
+    if CHECK_DEVICE.load(Relaxed)
+        && let Some(host) = crate::host::host()
+    {
+        resizing();
+        host.drop_presenter();
     }
     for ready in [&FG_READY, &DLSS_READY, &SWAP_CHAIN_PROXIED, &HUDLESS_WANTED] {
         ready.store(false, Release);

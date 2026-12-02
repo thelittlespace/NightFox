@@ -51,3 +51,7 @@ Leila's interaction patterns are carried forward through time-based parallax, a 
 ## Graphics QoL and testing
 
 Three keyboard-operable horizontal tabs with spring selection (Image & Display, DLSS & Frame Generation, Performance). The graphics setup and MFG Control Center share the upscaling tab. Distinguish files present, verified installer, requested multiplier and strict synthetic GPU result. Native hardware support is determined by the engine, not by a launcher label. Profile/runtime and advanced settings are separate collapsible panels. Visual bindings and bounded text diagnostics avoid duplicate pages; existing Nebula Coast scene and motion remain intact.
+
+## Nebula Motion / workspace polish
+
+Frame-paced 30/60 Hz scenic profiles, stable particle positions on resize, softened shoreline reflections, layered pointer illumination and cinematic halo animation. The static coast remains local and recognizable. Decorative motion stops when hidden, unfocused or during runtime. Pointer lighting is rAF-coalesced, total ripple count bounded, keyboard focus visible, navigation uses short directional transitions and scroll restoration. The graphics tabs stay accessible while scrolling. Quick jump is keyboard-first and only navigates, never performs destructive or install actions. Browser tests exercise the new routes in static mode; visual/native motion acceptance remains a manual task.

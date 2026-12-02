@@ -14,10 +14,12 @@ export function ButtonEffects() {
       if (event.type === "pointerdown" && (event as PointerEvent).button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       const button = target?.closest<HTMLButtonElement>(".page button, .launcher-rail button, .cas-dialog button, .runtime-bar button");
-      if (!button || button.disabled || button.closest(".reduced") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!button || button.disabled || button.closest(".reduced,.runtime-busy,.motion-inactive") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const rect = button.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       remove(button);
+      // Bound the entire workspace, not just each individual button.
+      if(active.size>=6){const first=active.keys().next().value;if(first)remove(first);}
       const keyboard = event.type === "click";
       const layer = document.createElement("span"), wave = document.createElement("span");
       layer.className = "button-ripple-layer"; layer.setAttribute("aria-hidden", "true");
@@ -29,9 +31,14 @@ export function ButtonEffects() {
       active.set(button, { layer, timer: setTimeout(finish, 750) });
       wave.addEventListener("animationend", finish, { once: true });
     }
+    const clear=()=>[...active.keys()].forEach(remove);
+    window.addEventListener("blur",clear);
+    document.addEventListener("visibilitychange",clear);
     document.addEventListener("pointerdown", activate, true);
     document.addEventListener("click", activate, true);
     return () => {
+      window.removeEventListener("blur",clear);
+      document.removeEventListener("visibilitychange",clear);
       document.removeEventListener("pointerdown", activate, true);
       document.removeEventListener("click", activate, true);
       [...active.keys()].forEach(remove);

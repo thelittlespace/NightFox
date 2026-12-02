@@ -3,17 +3,19 @@ import { AnimatePresence, motion, MotionConfig, useMotionValue, useSpring, type 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Play, Library, Settings, Cpu, Gamepad2, FolderOpen, Download, CheckCircle2, AlertTriangle, X, Minus, Maximize, Square, RefreshCw, ArrowUpRight, ChevronRight, ShieldCheck, Activity, HardDrive, Zap, SlidersHorizontal, Info, Monitor, Waves, CircleDot } from "lucide-react";
+import { Search, Copy, Play, Library, Settings, Cpu, Gamepad2, FolderOpen, Download, CheckCircle2, AlertTriangle, X, Minus, Maximize, Square, RefreshCw, ArrowUpRight, ChevronRight, ShieldCheck, Activity, HardDrive, Zap, SlidersHorizontal, Info, Monitor, Waves, CircleDot } from "lucide-react";
 import { api, type View } from "./lib/api";
 import { launchIssue, memoryWarning, optionDisabled, progressPercent, resolutionLabel, graphicsTabs, runtimeKeys, usesMfg, type GraphicsTab } from "./lib/logic";
 import { Backdrop } from "./components/Backdrop";
 import { ButtonEffects } from "./components/ButtonEffects";
 import { GlowCard } from "./components/GlowCard";
-import { pointerUnit } from "./lib/motion";
+import { pointerUnit, motionMode, canAnimate, type MotionMode } from "./lib/motion";
+import { QuickJump } from "./components/QuickJump";
+import { WorkspaceScreen } from "./components/WorkspaceScreen";
+import { navDirection, nextPollDelay, type Page, type Jump } from "./lib/workspace";
 import { ControlsEditor } from "./components/ControlsEditor";
 import foxArtwork from "../../../branding/startup.png";
 
-type Page="play"|"library"|"settings"|"system"|"controls";
 const nav=[{id:"play",name:"Launcher",Icon:Play},{id:"library",name:"Library",Icon:Library},{id:"settings",name:"Settings",Icon:Settings},{id:"system",name:"System",Icon:Cpu},{id:"controls",name:"Controls",Icon:Gamepad2}] as const;
 const opts: {key:string;label:string;desc:string;values:[string,string][]}[]=[
  {key:"resolution",label:"Resolution",desc:"1080p uses Series S; all other resolutions use Series X.",values:[["1080","1080p · Series S"],["1440","1440p · Series X"],["3440","3440 × 1440"],["4k","4K · Series X"]]},
@@ -65,8 +67,8 @@ function ValueLine({label,value}:{label:string;value:string}){
 }
 
 type DialogKind="memory"|"recommended"|"agility"|"restart"|"reloadControls"|"defaultControls"|"mfgEnable"|"mfgInstall"|"mfgTest"|"dlssTest"|"closeDrafts"|"importVip"|null;
-function readMotionPreference(){
- try{return localStorage.getItem("nightfox.motion")!=="off";}catch{return true;}
+function readMotionPreference():MotionMode{
+ try{return motionMode(localStorage.getItem("nightfox.motion"));}catch{return "balanced";}
 }
 function ConfirmDialog({title,children,onCancel,onConfirm,confirmText,motionOn}:{title:string;children:ReactNode;onCancel:()=>void;onConfirm:()=>void;confirmText:string;motionOn:boolean}){
  const ref=useRef<HTMLDialogElement>(null);
@@ -82,9 +84,14 @@ export default function App(){
  const [graphicsTab,setGraphicsTab]=useState<GraphicsTab>("display");
  const [logKind,setLogKind]=useState("mfg-test"),[logText,setLogText]=useState<string|null>(null);
  const [motionPreference,setMotionPreference]=useState(readMotionPreference),[systemReduced,setSystemReduced]=useState(()=>matchMedia("(prefers-reduced-motion: reduce)").matches);
- const motionOn=motionPreference&&!systemReduced;
+ const [focused,setFocused]=useState(()=>!document.hidden&&document.hasFocus());
+ const [quickOpen,setQuickOpen]=useState(false),[direction,setDirection]=useState(1);
+ const positions=useRef<Partial<Record<Page,number>>>({}),navPage=useRef<Page>("play");
+ const effectiveMode:MotionMode=systemReduced?"off":motionPreference;
  const busy=!!view?.run.busy;
- const sceneMotion=motionOn&&!busy;
+ const motionOn=effectiveMode!=="off";
+ const sceneMotion=canAnimate(motionOn,busy,!focused,focused);
+ const uiMotion=sceneMotion;
  const status=view?.run.status||initialStatus;
  const progress=view?.run.progress??null;
  const stopping=!!view?.run.stopping;
@@ -93,56 +100,81 @@ export default function App(){
  const extra=extraDraft??c.extra??"";
  const extraDirty=extraDraft!==null&&extraDraft!==(c.extra??"");
  const controlsDirty=savedControls!==null&&controls!==savedControls;
- const operation=useRef(false),requestVersion=useRef(0),refreshInFlight=useRef(false);
+ const operation=useRef(false),requestVersion=useRef(0),refreshInFlight=useRef(false),refreshQueued=useRef(false),pollBusy=useRef(false);
+ const [noticeError,setNoticeError]=useState(false);
  const mounted=useRef(true);
- const fail=useCallback((e:unknown)=>{if(mounted.current)setNotice(String(e));},[]);
+ const notify=useCallback((message:string,error=false)=>{if(mounted.current){setNotice(message);setNoticeError(error);}},[]);
+ const fail=useCallback((e:unknown)=>notify(String(e),true),[notify]);
+ const navigate=useCallback((next:Page)=>{
+   const previous=navPage.current;if(previous===next)return;
+   navPage.current=next;setDirection(navDirection(previous,next));setPage(next);
+ },[]);
+ const openJump=(target:Jump)=>{if(target.tab)setGraphicsTab(target.tab);positions.current[target.page]=0;if(navPage.current===target.page){const el=document.querySelector<HTMLElement>(".screen-stage");if(el)el.scrollTop=0;}navigate(target.page);setQuickOpen(false);};
+ function dismissNotice(){notify("");}
  // Poll the single authoritative Rust snapshot. No competing UI status events.
- const refresh=useCallback(async(force=false)=>{
-   if(refreshInFlight.current||(!force&&operation.current))return;
-   refreshInFlight.current=true;
+ const refresh=useCallback(async function refreshState(force=false):Promise<void>{
+   if(refreshInFlight.current||operation.current){if(force)refreshQueued.current=true;return;}
+   refreshInFlight.current=true;refreshQueued.current=false;
    const ticket=++requestVersion.current;
-   try{const next=await api.state();if(mounted.current&&ticket===requestVersion.current&&!operation.current)setView(next);}
-   catch(e){if(mounted.current&&ticket===requestVersion.current)fail(e);}
-   finally{refreshInFlight.current=false;}
+   try{
+     const next=await api.state();
+     if(mounted.current&&ticket===requestVersion.current&&!operation.current){
+       pollBusy.current=next.run.busy;
+       setView(old=>old&&JSON.stringify(old)===JSON.stringify(next)?old:next);
+     }
+   }catch(e){if(mounted.current&&ticket===requestVersion.current)fail(e);}
+   finally{
+     refreshInFlight.current=false;
+     if(refreshQueued.current&&mounted.current&&!operation.current){refreshQueued.current=false;queueMicrotask(()=>void refreshState(true));}
+   }
  },[fail]);
  useEffect(()=>{
    mounted.current=true;
-   void refresh();
+   void refresh(true);
    void api.controls().then(text=>{if(mounted.current){setControls(text);setSavedControls(text);}}).catch(fail);
-   const offs=[listen("run-changed",()=>void refresh()),listen<string>("notice",e=>fail(e.payload)),listen<string>("game-key",()=>setPage("settings"))];
-   const timer=window.setInterval(()=>{if(!document.hidden)void refresh();},700);
-   const focus=()=>void refresh();
-   window.addEventListener("focus",focus);document.addEventListener("visibilitychange",focus);
-   return()=>{mounted.current=false;++requestVersion.current;window.clearInterval(timer);window.removeEventListener("focus",focus);document.removeEventListener("visibilitychange",focus);offs.forEach(p=>void p.then(f=>f()).catch(()=>{}));}
- },[refresh,fail]);
+   const offs=[listen("run-changed",()=>void refresh(true)),listen<string>("notice",e=>notify(e.payload)),listen<string>("game-key",()=>navigate("settings"))];
+   let timer=0,disposed=false;
+   const schedule=()=>{if(disposed)return;timer=window.setTimeout(async()=>{if(!document.hidden)await refresh();schedule();},nextPollDelay(pollBusy.current,!document.hidden&&document.hasFocus()));};
+   schedule();
+   const updateFocus=()=>{const active=!document.hidden&&document.hasFocus();setFocused(active);if(active)void refresh(true);};
+   window.addEventListener("focus",updateFocus);window.addEventListener("blur",updateFocus);document.addEventListener("visibilitychange",updateFocus);
+   return()=>{disposed=true;mounted.current=false;++requestVersion.current;window.clearTimeout(timer);window.removeEventListener("focus",updateFocus);window.removeEventListener("blur",updateFocus);document.removeEventListener("visibilitychange",updateFocus);offs.forEach(p=>void p.then(f=>f()).catch(()=>{}));}
+ },[refresh,fail,notify,navigate]);
  useEffect(()=>{const query=matchMedia("(prefers-reduced-motion: reduce)");const change=()=>setSystemReduced(query.matches);query.addEventListener("change",change);return()=>query.removeEventListener("change",change);},[]);
- useEffect(()=>{try{localStorage.setItem("nightfox.motion",motionPreference?"on":"off");}catch{/* optional local preference */}},[motionPreference]);
- useEffect(()=>{if(!notice)return;const t=window.setTimeout(()=>setNotice(""),6500);return()=>window.clearTimeout(t);},[notice]);
+ useEffect(()=>{try{localStorage.setItem("nightfox.motion",motionPreference);}catch{/* optional local preference */}},[motionPreference]);
+ useEffect(()=>{if(!notice||noticeError)return;const t=window.setTimeout(()=>notify(""),4500);return()=>window.clearTimeout(t);},[notice,noticeError,notify]);
+ useEffect(()=>{
+   function key(e:KeyboardEvent){
+     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&!dialog){e.preventDefault();setQuickOpen(v=>!v);}
+   }
+   window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
+ },[dialog]);
  async function exclusive(fn:()=>Promise<void>){
    if(operation.current)return;
    operation.current=true;++requestVersion.current;setPending(true);
    try{await fn();}catch(e){fail(e);}finally{operation.current=false;if(mounted.current){setPending(false);void refresh(true);}}
  }
  async function mutate(fn:()=>Promise<View>,after?:()=>void){await exclusive(async()=>{setView(await fn());after?.();});}
- async function action(fn:()=>Promise<unknown>,message?:string){await exclusive(async()=>{await fn();if(message)setNotice(message);});}
+ async function action(fn:()=>Promise<unknown>,message?:string){await exclusive(async()=>{await fn();if(message)notify(message);});}
  async function changeSetting(key:string,value:string){
    await exclusive(async()=>{
       const next=await api.set(key,value);
       const adjustments=Object.keys(next.config).filter(k=>k!==key&&c[k]!==next.config[k]&&["display","dlss","framegen","mfg_unlocker"].includes(k));
       setView(next);
-      if(adjustments.length)setNotice("Related settings adjusted: "+adjustments.map(k=>k+" = "+next.config[k]).join(", "));
+      if(adjustments.length)notify("Related settings adjusted: "+adjustments.map(k=>k+" = "+next.config[k]).join(", "));
+      else notify("Setting saved.");
    });
  }
- function showGraphics(){setGraphicsTab("upscaling");setPage("settings");}
+ function showGraphics(){setGraphicsTab("upscaling");navigate("settings");}
  async function pick(kind:string){
    await exclusive(async()=>{const path=await open(kind==="game"?{multiple:false,filters:[{name:"Game executable",extensions:["exe"]}]}:{directory:true,multiple:false});if(typeof path==="string")setView(await api.path(kind,path));});
  }
  async function start(accepted=false){
    if(!view||locked)return;
-   if(extraDirty){setPage("settings");setNotice("Save or discard advanced engine overrides before launching.");return;}
-   if(controlsDirty){setPage("controls");setNotice("Save or reload your controls before launching.");return;}
+   if(extraDirty){navigate("settings");notify("Save or discard advanced engine overrides before launching.",true);return;}
+   if(controlsDirty){navigate("controls");notify("Save or reload your controls before launching.",true);return;}
    if(!view.gameReady){await pick("game");return;}
-   const issue=launchIssue(view);if(issue){setNotice(issue);if(!view.engineReady||!view.agilityReady)setPage("system");else showGraphics();return;}
+   const issue=launchIssue(view);if(issue){notify(issue,true);if(view.cacheUnavailable)navigate("library");else if(!view.engineReady||!view.agilityReady)navigate("system");else showGraphics();return;}
    if(memoryWarning(view)&&!accepted){setDialog("memory");return;}
    setDialog(null);await action(()=>api.start(accepted));
  }
@@ -164,11 +196,11 @@ export default function App(){
    {name:"Hardware GPU scheduling",ok:view.hags===true,detail:view.hags===null?"Default / unknown":view.hags?"Enabled":"Disabled"}
  ]:[];
  const currentPage=nav.find(n=>n.id===page);
- return <MotionConfig reducedMotion={motionOn?"user":"always"} transition={{duration:motionOn ? .18 : 0}}><div className={"shell"+(!motionOn?" reduced":"")+(busy?" runtime-busy":"")+(page==="play"?" is-launcher":"")}>
-  <Backdrop enabled={motionOn} busy={busy}/>{motionOn&&<ButtonEffects/>}
-  <header className="titlebar" data-tauri-drag-region><div className="wordmark" data-tauri-drag-region><Fox size={23}/><b data-tauri-drag-region>Night<span>Fox</span></b><small data-tauri-drag-region> / Manager</small><span className="title-page" data-tauri-drag-region> / {currentPage?.name}</span></div><div className="window-actions"><button title="Minimize" onClick={()=>void appWindow.minimize().catch(fail)}><Minus size={16}/></button><button title="Maximize or restore" onClick={()=>void appWindow.toggleMaximize().catch(fail)}><Maximize size={14}/></button><button title="Close" onClick={()=>{if(!busy&&(extraDirty||controlsDirty))setDialog("closeDrafts");else void appWindow.close().catch(fail);}}><X size={17}/></button></div></header>
-  <div className="workspace"><aside className="launcher-rail"><div className="rail-brand"><Fox size={48}/><div className="rail-brand-copy"><strong>Night<span>Fox</span></strong><small>NEBULA VICE</small></div></div><div className="nav-label">WORKSPACE</div><nav className="nav-capsule" aria-label="Workspace">{nav.map(({id,name,Icon})=><button key={id} aria-label={name} aria-current={page===id?"page":undefined} onClick={()=>setPage(id)}>{page===id&&<motion.span layoutId="active-nav" className="rail-selection" transition={motionOn?{type:"spring",stiffness:400,damping:34}:{duration:0}}/>}<Icon size={20}/><small>{name}</small></button>)}</nav><div className="rail-version"><span className="rail-coast"><Waves size={16}/> <span>NEBULA COAST</span></span><span className="rail-local"><i/>Local manager</span><span className="rail-build">NightFox · v{view?.version||"…"}</span></div></aside>
-  <main><AnimatePresence mode="wait"><motion.section key={page} className="screen-stage page" initial={motionOn?{opacity:0,y:10}:false} animate={{opacity:1,y:0}} exit={motionOn?{opacity:0,y:-4}:{opacity:1}} transition={{duration:motionOn ? .20 : 0,ease:[.2,.8,.2,1]}}>
+ return <MotionConfig reducedMotion={motionOn?"user":"always"} transition={{duration:motionOn ? .18 : 0}}><div className={"shell"+(!motionOn?" reduced":"")+(busy?" runtime-busy":"")+(!focused?" motion-inactive":"")+(page==="play"?" is-launcher":"")+" motion-"+effectiveMode}>
+  <Backdrop mode={effectiveMode} busy={busy}/>{sceneMotion&&<ButtonEffects/>}
+  <header className="titlebar" data-tauri-drag-region><div className="wordmark" data-tauri-drag-region><Fox size={23}/><b data-tauri-drag-region>Night<span>Fox</span></b><small data-tauri-drag-region> / Manager</small><span className="title-page" data-tauri-drag-region> / {currentPage?.name}</span></div><div className="title-tools"><button className="quick-trigger" title="Quick jump (Ctrl+K)" aria-label="Quick jump" onClick={()=>setQuickOpen(true)}><Search size={15}/><span>Quick jump</span><kbd>Ctrl K</kbd></button></div><div className="window-actions"><button title="Minimize" onClick={()=>void appWindow.minimize().catch(fail)}><Minus size={16}/></button><button title="Maximize or restore" onClick={()=>void appWindow.toggleMaximize().catch(fail)}><Maximize size={14}/></button><button title="Close" onClick={()=>{if(!busy&&(extraDirty||controlsDirty))setDialog("closeDrafts");else void appWindow.close().catch(fail);}}><X size={17}/></button></div></header>
+  <div className="workspace"><aside className="launcher-rail"><div className="rail-brand"><Fox size={48}/><div className="rail-brand-copy"><strong>Night<span>Fox</span></strong><small>NEBULA VICE</small></div></div><div className="nav-label">WORKSPACE</div><nav className="nav-capsule" aria-label="Workspace">{nav.map(({id,name,Icon})=><button key={id} aria-label={name} aria-current={page===id?"page":undefined} onClick={()=>navigate(id)}>{page===id&&<motion.span layoutId="active-nav" className="rail-selection" transition={uiMotion?{type:"spring",stiffness:420,damping:35,mass:.78}:{duration:0}}/>}<Icon size={20}/><small>{name}</small>{((id==="settings"&&extraDirty)||(id==="controls"&&controlsDirty))&&<span className="nav-unsaved" title="Unsaved edits" aria-label="Unsaved edits"/>}</button>)}</nav><div className="rail-version"><span className="rail-coast"><Waves size={16}/> <span>NEBULA COAST</span></span><span className="rail-local"><i/>Local manager</span><span className="rail-build">NightFox · v{view?.version||"…"}</span></div></aside>
+  <main><AnimatePresence mode="wait"><WorkspaceScreen key={page} page={page} direction={direction} animated={uiMotion} positions={positions}>
    {view?.configError&&<div className="readiness-note" role="alert"><AlertTriangle size={17}/><div><strong>Configuration unavailable</strong><p>{view.configError}</p></div></div>}{!view?<><Heading eyebrow="NIGHTFOX" title="Initializing manager" description={notice||"Reading your local configuration…"}/><button className="secondary-button" onClick={()=>void refresh()}>Retry</button></>:<>
     {page==="play"&&<div className="launch-workspace">
       <header className="page-heading panorama-heading">
@@ -190,34 +222,34 @@ export default function App(){
           <div className="hardware-row"><Monitor size={17}/><div><small>GRAPHICS</small><strong>{gpu?.name||"GPU not detected"}</strong></div></div>
           <div className="hardware-row"><Cpu size={17}/><div><small>PROCESSOR</small><strong>{view.specs.cpu}</strong></div></div>
           <div className="metrics"><div><strong>{gpu?(gpu.vramMb/1024).toFixed(1):"—"}</strong><small>GB VRAM</small></div><div><strong>{view.specs.ramMb?Math.round(view.specs.ramMb/1024):"—"}</strong><small>GB RAM</small></div></div>
-          <button className="text-button" onClick={()=>setPage("system")}><Activity size={15}/> System report <ChevronRight size={15}/></button>
+          <button className="text-button" onClick={()=>navigate("system")}><Activity size={15}/> System report <ChevronRight size={15}/></button>
         </GlowCard>
       </div>
-      {issue&&!view.configError&&<div className="readiness-note"><AlertTriangle size={17}/><div><strong>Launch preparation required</strong><p>{issue}</p></div><button className="secondary-button" onClick={()=>{if(!view.engineReady||!view.agilityReady)setPage("system");else showGraphics();}}>Review <ChevronRight size={14}/></button></div>}
+      {issue&&!view.configError&&<div className="readiness-note"><AlertTriangle size={17}/><div><strong>Launch preparation required</strong><p>{issue}</p></div><button className="secondary-button" onClick={()=>{if(view.cacheUnavailable)navigate("library");else if(!view.engineReady||!view.agilityReady)navigate("system");else showGraphics();}}>Review <ChevronRight size={14}/></button></div>}
       <div className="dashboard-grid">
         <GlowCard className="dashboard-card">
           <div className="card-heading"><ShieldCheck size={18}/><h2>Launch readiness</h2></div>
           <CheckLine label="Victory engine" ok={view.engineReady}/><CheckLine label="Game executable" ok={view.gameReady}/><CheckLine label="Direct3D 12 runtime" ok={view.agilityReady}/>
-          <button className="text-button" onClick={()=>setPage("system")}>Review prerequisites <ChevronRight size={14}/></button>
+          <button className="text-button" onClick={()=>navigate("system")}>Review prerequisites <ChevronRight size={14}/></button>
         </GlowCard>
         <GlowCard className="dashboard-card profile-card">
           <div className="card-heading"><SlidersHorizontal size={18}/><h2>Active profile</h2></div>
-          <ValueLine label="Profile" value={c.profile==="1"?"Default":c.profile||"—"}/><ValueLine label="Resolution" value={resolutionLabel(c.resolution)}/><ValueLine label="Upscaling" value={(c.dlss||"off").toUpperCase()}/><ValueLine label="Frame target" value={c.fps==="title"?"30 FPS":(c.fps||"—")+" FPS"}/>
-          <button className="text-button" onClick={()=>setPage("settings")}>Graphics settings <ChevronRight size={14}/></button>
+          <ValueLine label="Profile" value={c.profile==="1"?"Default":c.profile||"—"}/><ValueLine label="Resolution" value={resolutionLabel(c.resolution)}/><ValueLine label="Upscaling" value={(c.dlss||"off").toUpperCase()}/><ValueLine label="Frame target" value={c.fps==="title"?"30 FPS":(c.fps||"—")+" FPS"}/><ValueLine label="Frame generation" value={c.framegen==="fsr"?"FSR 3":c.framegen==="lossless"?"Lossless Scaling":c.framegen==="0"?"Off":(c.framegen==="1"?"2":c.framegen)+"× requested"}/>
+          <button className="text-button" onClick={()=>navigate("settings")}>Graphics settings <ChevronRight size={14}/></button>
         </GlowCard>
         <GlowCard className="dashboard-card local-card">
           <div className="card-heading"><Info size={18}/><h2>Local runtime</h2></div>
           <ValueLine label="Manager" value={"v"+view.version}/><ValueLine label="Engine build" value={c.build==="diag"?"Diagnostics":"Release"}/><ValueLine label="Library" value={view.gameReady?"Build selected":"No build"}/>
-          <div className="dashboard-actions"><button className="text-button" onClick={()=>setPage("library")}><Library size={14}/> Library <ChevronRight size={14}/></button><button className="text-button" disabled={pending} onClick={()=>void action(()=>api.folder("logs"))}><FolderOpen size={14}/> Logs <ChevronRight size={14}/></button></div>
+          <div className="dashboard-actions"><button className="text-button" onClick={()=>navigate("library")}><Library size={14}/> Library <ChevronRight size={14}/></button><button className="text-button" disabled={pending} onClick={()=>void action(()=>api.folder("logs"))}><FolderOpen size={14}/> Logs <ChevronRight size={14}/></button></div>
         </GlowCard>
       </div>
     </div>}
     {page==="library"&&<><Heading eyebrow="LOCAL LIBRARY" title="Your game build" description="NightFox never includes or downloads game files. Select your own copy."/><GlowCard className="panel-pad"><div className="between"><div><span className="kicker">BUILD 01</span><h2>{view.gameReady?"Game build installed":"No build selected"}</h2><p className="path">{c.game_exe||"Choose an executable (.exe) from your own game folder."}</p></div><Fox size={65}/></div><div className="actions"><button disabled={locked} className="primary-button" onClick={()=>void pick("game")}><FolderOpen size={16}/> {view.gameReady?"Change build":"Add build"}</button><button disabled={pending||!view.gameReady} className="secondary-button" onClick={()=>void action(()=>api.folder("game"))}>Open folder</button></div></GlowCard>
-    <GlowCard className="panel-pad"><h2>Storage & files</h2><p className="path">Shader cache: {view.cacheDir}</p><p className="path">Logs: {view.logDir}</p><div className="actions"><button disabled={locked} className="secondary-button" onClick={()=>void pick("cache")}><HardDrive size={16}/> Cache location</button><button disabled={locked} className="secondary-button" onClick={()=>void mutate(api.resetCache)}>Default cache</button>{["cache","logs","saves","engine"].map(k=><button key={k} className="secondary-button" onClick={()=>void action(()=>api.folder(k))}>Open {k}</button>)}</div></GlowCard>
+    <GlowCard className="panel-pad"><h2>Storage & files</h2><p className="path">Shader cache: {view.cacheDir}</p>{view.cacheUnavailable&&<p className="warning">The configured cache folder is unavailable. Reconnect its drive, select another folder or restore the default. Launch is blocked to avoid silently switching caches.</p>}<p className="path">Logs: {view.logDir}</p><div className="actions"><button disabled={locked} className="secondary-button" onClick={()=>void pick("cache")}><HardDrive size={16}/> Cache location</button><button disabled={locked} className="secondary-button" onClick={()=>void mutate(api.resetCache)}>Default cache</button>{["cache","logs","saves","engine"].map(k=><button key={k} className="secondary-button" onClick={()=>void action(()=>api.folder(k))}>Open {k}</button>)}</div></GlowCard>
     <GlowCard className="panel-pad"><h2>NightFox releases</h2><p>Open the official repository releases. No automatic executable replacement.</p><button className="secondary-button" onClick={()=>void action(api.releases)}><Download size={16}/> Releases <ArrowUpRight size={14}/></button></GlowCard></>}
     {page==="settings"&&<>
       <Heading eyebrow="ENGINE CONFIGURATION" title="Graphics & settings" description="Everything for your current launch profile. Graphics changes apply on restart."/>
-      <div className="settings-toolbar"><span className="profile-chip"><SlidersHorizontal size={15}/> Profile {c.profile||"1"}</span><button className="primary-button" disabled={locked} onClick={()=>setDialog("recommended")}><Zap size={16}/> Recommended settings</button></div>
+      <div className="settings-toolbar"><span className="profile-chip"><SlidersHorizontal size={15}/> Profile {c.profile||"1"} <span className="toolbar-divider"/> {pending?"Saving…":"Auto-save"}</span><button className="primary-button" disabled={locked} onClick={()=>setDialog("recommended")}><Zap size={16}/> Recommended settings</button></div>
       {busy&&<p className="warning">Launch settings are locked while running. Stop the current session to change them.</p>}
       <div className="graphics-tabs" role="tablist" aria-label="Graphics categories" onKeyDown={e=>{
         if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
@@ -226,12 +258,12 @@ export default function App(){
         const tab=graphicsTabs[j];setGraphicsTab(tab.id);document.getElementById("graphics-tab-"+tab.id)?.focus();
       }}>
         {graphicsTabs.map((tab,i)=><button id={"graphics-tab-"+tab.id} role="tab" aria-selected={graphicsTab===tab.id} aria-controls={"graphics-panel-"+tab.id} tabIndex={graphicsTab===tab.id?0:-1} key={tab.id} onClick={()=>setGraphicsTab(tab.id)}>
-          {graphicsTab===tab.id&&<motion.span className="graphics-tab-selection" layoutId="graphics-tab-selection" transition={motionOn?{type:"spring",stiffness:360,damping:32}:{duration:0}}/>}
+          {graphicsTab===tab.id&&<motion.span className="graphics-tab-selection" layoutId="graphics-tab-selection" transition={uiMotion?{type:"spring",stiffness:390,damping:32,mass:.8}:{duration:0}}/>}
           {i===0?<Monitor size={18}/>:i===1?<Zap size={18}/>:<Activity size={18}/>}<span>{tab.label}</span>
         </button>)}
       </div>
       <div role="tabpanel" id={"graphics-panel-"+graphicsTab} aria-labelledby={"graphics-tab-"+graphicsTab}>
-        <AnimatePresence mode="wait"><motion.div key={graphicsTab} initial={motionOn?{opacity:0,y:5}:false} animate={{opacity:1,y:0}} exit={{opacity:motionOn?0:1}} transition={{duration:motionOn ? .16 : 0}}>
+        <AnimatePresence mode="wait"><motion.div key={graphicsTab} initial={uiMotion?{opacity:0,y:6}:false} animate={{opacity:1,y:0}} exit={{opacity:uiMotion?0:1}} transition={{duration:uiMotion ? .15 : 0,ease:[.16,1,.3,1]}}>
           <GlowCard className="panel-pad settings-panel">
             <h2>{graphicsTabs.find(t=>t.id===graphicsTab)?.label}</h2>
             {opts.filter(o=>graphicsTabs.find(t=>t.id===graphicsTab)?.keys.some(k=>k===o.key)).map(o=><div key={o.key} className="setting-row"><div><strong>{o.label}</strong><p>{o.desc}</p></div><select aria-label={o.label} disabled={locked} value={c[o.key]||o.values[0][0]} onChange={e=>void changeSetting(o.key,e.target.value)}>{o.values.map(([v,l])=><option key={v} value={v} disabled={optionDisabled(view,o.key,v)}>{l}</option>)}</select></div>)}
@@ -246,14 +278,14 @@ export default function App(){
               <div className="actions"><button className="primary-button" disabled={locked} onClick={()=>void pick("streamline")}><FolderOpen size={16}/> Select SDK</button><button className="secondary-button" disabled={locked||!view.engineReady||!view.dlssReady||c.dlss==="off"||usesMfg(view)} onClick={()=>setDialog("dlssTest")}><Activity size={16}/> Streamline diagnostics</button><button className="secondary-button" onClick={()=>void action(()=>api.folder("logs"))}>Logs</button></div>
             </GlowCard>
             <GlowCard className="panel-pad mfg-center" beam><div className="between"><div><span className="kicker">OPTIONAL · THIRD-PARTY MOD</span><h2>MFG Unlocker control center</h2><p>v1.7.2 · GeForce RTX 20/30 only. Not NVIDIA support. Higher multipliers are experimental.</p></div><span className={"inline-status "+(c.mfg_unlocker==="1"?"good":"")}>{c.mfg_unlocker==="1"?"Opted in":"Off"}</span></div>
-              <div className="mfg-stats"><div><small>GPU</small><strong>{[2,3].includes(view.rtxSeries)?"RTX "+view.rtxSeries+"0 series":"Not a legacy RTX profile"}</strong></div><div><small>Installer cache</small><strong>{view.mfgCachePresent?"File present · verify before use":"Not installed"}</strong></div><div><small>Strict GPU probe</small><strong className={view.mfgProbe.status==="passed"?"good":view.mfgProbe.status==="failed"?"warn":""}>{view.mfgProbe.status.replace("-"," ")}</strong></div></div>
+              <div className="mfg-stats"><div><small>GPU</small><strong>{[2,3].includes(view.rtxSeries)?"RTX "+view.rtxSeries+"0 series":"Not a legacy RTX profile"}</strong></div><div><small>Installer cache</small><strong className={view.mfgCacheState==="verified"?"good":view.mfgCacheState==="invalid"?"warn":""}>{view.mfgCacheState==="verified"?"SHA-256 verified":view.mfgCacheState==="invalid"?"Integrity check failed":view.mfgCachePresent?"File present · verify before use":"Not installed"}</strong></div><div><small>Strict GPU probe</small><strong className={view.mfgProbe.status==="passed"?"good":view.mfgProbe.status==="failed"?"warn":""}>{view.mfgProbe.status.replace("-"," ")}</strong></div></div>
               {![2,3].includes(view.rtxSeries)&&<p className="settings-note">RTX 40/50 use native DLSS Frame Generation where supported. The optional unlocker is not offered on this GPU.</p>}
               {c.mfg_unlocker==="1"&&[2,3].includes(view.rtxSeries)&&<div className="setting-row"><div><strong>Loading method</strong><p>Direct loading or verified WinMM in an isolated runtime. No system DLL or game directory is changed.</p></div><select aria-label="MFG loading method" disabled={locked} value={c.mfg_loader||"direct"} onChange={e=>void changeSetting("mfg_loader",e.target.value)}><option value="direct">Direct DLL</option><option value="winmm">Managed WinMM</option></select></div>}
               {c.mfg_unlocker==="1"&&c.mfg_loader==="winmm"&&[2,3].includes(view.rtxSeries)&&<div className="setting-row"><div><strong>Game FG compatibility unlock</strong><p>Optional WinMM compatibility mode: the game-facing GPU identity may change to RTX 4090. This does not change your physical GPU or prove support.</p></div><select aria-label="Game FG compatibility unlock" disabled={locked} value={c.mfg_game_unlock||"0"} onChange={e=>void changeSetting("mfg_game_unlock",e.target.value)}><option value="0">Off (real GPU description)</option><option value="1">On (experimental)</option></select></div>}
               <p className="small-detail">{view.mfgProbe.message}</p>
               <div className="actions">{c.mfg_unlocker==="1"?<button className="secondary-button" disabled={locked} onClick={()=>void changeSetting("mfg_unlocker","0")}>Disable MFG</button>:<button className="primary-button" disabled={locked||![2,3].includes(view.rtxSeries)||!view.fgReady} onClick={()=>setDialog("mfgEnable")}><Zap size={15}/> Enable 2× profile</button>}
                 <button className="secondary-button" disabled={locked||!view.engineReady||c.mfg_unlocker!=="1"||![2,3].includes(view.rtxSeries)} onClick={()=>setDialog("mfgInstall")}><Download size={15}/> Verify / Install</button>
-                <button className="secondary-button" disabled={locked||!view.engineReady||!usesMfg(view)||!view.mfgCachePresent||!view.fgReady||view.hags===false} onClick={()=>setDialog("mfgTest")}><Activity size={15}/> Strict GPU test</button>
+                <button className="secondary-button" disabled={locked||!view.engineReady||!usesMfg(view)||!view.mfgCachePresent||view.mfgCacheState==="invalid"||!view.fgReady||view.hags===false} onClick={()=>setDialog("mfgTest")}><Activity size={15}/> Strict GPU test</button>
                 <button className="secondary-button" onClick={()=>void action(()=>api.folder("mfg"))}>Cache folder</button>
               </div><p className="settings-note">Installation is not proof of working frame generation. A passing test confirms only the selected synthetic probe, not gameplay. An older engine needs a full package rebuild.</p>
             </GlowCard>
@@ -263,26 +295,29 @@ export default function App(){
       </div>
       <GlowCard className="panel-pad settings-panel"><details className="settings-details"><summary><Settings size={17}/> Profiles & runtime <ChevronRight size={16}/></summary>{opts.filter(o=>runtimeKeys.some(k=>k===o.key)).map(o=><div key={o.key} className="setting-row"><div><strong>{o.label}</strong><p>{o.desc}</p></div><select aria-label={o.label} disabled={locked} value={c[o.key]||o.values[0][0]} onChange={e=>void changeSetting(o.key,e.target.value)}>{o.values.map(([v,l])=><option key={v} value={v} disabled={optionDisabled(view,o.key,v)}>{l}</option>)}</select></div>)}<p className="path">Saves: {view.saveDir}</p>{view.vipImportAvailable&&<button className="secondary-button" disabled={locked||extraDirty||controlsDirty} onClick={()=>setDialog("importVip")}>Import previous NightFox profile</button>}</details></GlowCard>
       <GlowCard className="panel-pad"><details className="settings-details" open={extraDirty||undefined}><summary><SlidersHorizontal size={17}/> Advanced engine overrides {extraDirty&&<span className="dirty-label">Unsaved</span>}<ChevronRight size={16}/></summary><p>One NAME=value per line. VICTORY_ and NIGHTFOX_ aliases are accepted. Managed graphics options must be changed in the three tabs, not overridden here.</p><textarea aria-label="Advanced engine overrides" disabled={locked} value={extra} onChange={e=>setExtraDraft(e.target.value)} rows={6}/><div className="actions"><button className="primary-button" disabled={locked||!extraDirty} onClick={()=>void mutate(()=>api.set("extra",extra),()=>setExtraDraft(null))}>Save overrides</button><button className="secondary-button" disabled={pending||!extraDirty} onClick={()=>setExtraDraft(null)}>Discard draft</button></div></details></GlowCard>
-      <GlowCard className="panel-pad"><div className="between"><div><h2>Nebula motion</h2><p>Depth layers, stars, lighting, tilt, ripple and transitions. Motion pauses during runtime and when unfocused.</p></div><button className="secondary-button" aria-pressed={motionOn} disabled={systemReduced} onClick={()=>setMotionPreference(v=>!v)}>{systemReduced?"System reduced motion":motionOn?"On":"Off"}</button></div></GlowCard>
+      <GlowCard className="panel-pad"><div className="between"><div><h2>Nebula motion</h2><p>Choose your atmosphere. Scene movement pauses while the runtime is active or the window is unfocused.</p></div>{systemReduced&&<span className="inline-status">System reduced motion</span>}</div><div className="motion-choices" role="group" aria-label="Motion mode">
+        {([{id:"cinematic",title:"Cinematic",description:"60 Hz scene cap · deeper parallax"},{id:"balanced",title:"Balanced",description:"30 Hz scene cap · lighter effects"},{id:"off",title:"Off",description:"Static coast · no decorative motion"}] as const).map(mode=><button type="button" key={mode.id} disabled={systemReduced} aria-pressed={motionPreference===mode.id} onClick={()=>{setMotionPreference(mode.id);notify("Motion preference saved.");}}><span>{mode.title}</span><small>{mode.description}</small>{motionPreference===mode.id&&<CheckCircle2 size={16}/>}</button>)}
+      </div></GlowCard>
     </>}
-    {page==="system"&&<><Heading eyebrow="HARDWARE & REQUIREMENTS" title="System report" description="Detected locally. Recommendations are hardware-based, not benchmark guarantees."/><div className="mini-grid">{[["GPU",gpu?.name||"Unknown"],["CPU",view.specs.cpu],["RAM",Math.round(view.specs.ramMb/1024)+" GB"],["Windows",view.specs.os]].map(([l,v])=><GlowCard className="mini" key={l}><small>{l}</small><strong>{v}</strong></GlowCard>)}</div><GlowCard className="panel-pad"><h2><ShieldCheck size={19}/> Prerequisite check</h2>{checks.map(check=><div className="check-row" key={check.name}>{check.ok?<CheckCircle2 className="good" size={20}/>:<AlertTriangle className="warn" size={20}/>}<div><strong>{check.name}</strong><p>{check.detail}</p></div>{!check.ok&&check.name==="Direct3D 12 runtime"&&<button className="secondary-button" disabled={pending||busy||!view.engineReady} onClick={()=>setDialog("agility")}>Install runtime</button>}</div>)}<button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Refresh</button></GlowCard><GlowCard className="panel-pad"><h2><Activity size={18}/> Diagnostics</h2><p>Inspect the last output of the corresponding operation. Logs are plain text and limited to the last 64 KiB.</p><div className="actions"><select className="diagnostic-select" aria-label="Diagnostic log" value={logKind} onChange={e=>{setLogKind(e.target.value);setLogText(null);}}><option value="mfg-test">MFG strict GPU test</option><option value="mfg-install">MFG install / verify</option><option value="dlss-test">Streamline diagnostics</option><option value="prepare">Shader / pipeline preparation</option><option value="agility">Direct3D 12 runtime</option></select><button className="secondary-button" disabled={pending} onClick={()=>void exclusive(async()=>setLogText(await api.diagnosticLog(logKind)))}>Read log</button><button className="secondary-button" onClick={()=>void action(()=>api.folder("logs"))}>Open logs folder</button></div>{logText!==null&&<pre className="diagnostic-log">{logText}</pre>}</GlowCard></>}
-    {page==="controls"&&<><Heading eyebrow="INPUT CONFIGURATION" title="Your controls" description="Set keyboard and mouse bindings visually, or edit the raw controls.txt file."/><GlowCard className="panel-pad"><p>Two bindings per action. Mouse look, sensitivity, inverted Y and deadzone are preserved. Changes apply to the engine's shared controls file.</p><ControlsEditor text={controls} disabled={pending||savedControls===null} onChange={setControls}/><div className="actions"><button className="primary-button" disabled={pending||!controlsDirty} onClick={()=>void exclusive(async()=>{await api.saveControls(controls);setSavedControls(controls);setNotice("Controls saved.");})}>Save controls</button><button className="secondary-button" disabled={pending||savedControls===null} onClick={()=>controlsDirty?setDialog("defaultControls"):void loadControls(true)}>Load defaults</button><button className="secondary-button" disabled={pending} onClick={()=>controlsDirty?setDialog("reloadControls"):void loadControls()} >Reload</button>{controlsDirty&&<span className="dirty-label">Unsaved changes</span>}</div></GlowCard></>}
+    {page==="system"&&<><Heading eyebrow="HARDWARE & REQUIREMENTS" title="System report" description="Detected locally. Recommendations are hardware-based, not benchmark guarantees."/><div className="mini-grid">{[["GPU",gpu?.name||"Unknown"],["CPU",view.specs.cpu],["RAM",Math.round(view.specs.ramMb/1024)+" GB"],["Windows",view.specs.os]].map(([l,v])=><GlowCard className="mini" key={l}><small>{l}</small><strong>{v}</strong></GlowCard>)}</div><GlowCard className="panel-pad"><h2><ShieldCheck size={19}/> Prerequisite check</h2>{checks.map(check=><div className="check-row" key={check.name}>{check.ok?<CheckCircle2 className="good" size={20}/>:<AlertTriangle className="warn" size={20}/>}<div><strong>{check.name}</strong><p>{check.detail}</p></div>{!check.ok&&check.name==="Direct3D 12 runtime"&&<button className="secondary-button" disabled={pending||busy||!view.engineReady} onClick={()=>setDialog("agility")}>Install runtime</button>}</div>)}<button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Refresh</button></GlowCard><GlowCard className="panel-pad"><h2><Activity size={18}/> Diagnostics</h2><p>Inspect the last output of the corresponding operation. Logs are plain text and limited to the last 64 KiB.</p><div className="actions"><select className="diagnostic-select" aria-label="Diagnostic log" value={logKind} onChange={e=>{setLogKind(e.target.value);setLogText(null);}}><option value="game">Latest game session</option><option value="mfg-test">MFG strict GPU test</option><option value="mfg-install">MFG install / verify</option><option value="dlss-test">Streamline diagnostics</option><option value="prepare">Shader / pipeline preparation</option><option value="agility">Direct3D 12 runtime</option></select><button className="secondary-button" disabled={pending} onClick={()=>void exclusive(async()=>setLogText(await api.diagnosticLog(logKind)))}>Read log</button><button className="secondary-button" onClick={()=>void action(()=>api.folder("logs"))}>Open logs folder</button></div>{logText!==null&&<><div className="actions diagnostic-copy"><button className="secondary-button" onClick={()=>{if(!navigator.clipboard){notify("Clipboard unavailable. Select and copy the log text manually.",true);return;}void navigator.clipboard.writeText(logText).then(()=>notify("Log copied."),()=>notify("Clipboard unavailable. Select and copy the log text manually.",true));}}><Copy size={14}/> Copy log</button></div><pre className="diagnostic-log" tabIndex={0}>{logText}</pre></>}</GlowCard></>}
+    {page==="controls"&&<><Heading eyebrow="INPUT CONFIGURATION" title="Your controls" description="Set keyboard and mouse bindings visually, or edit the raw controls.txt file."/><GlowCard className="panel-pad"><p>Two bindings per action. Mouse look, sensitivity, inverted Y and deadzone are preserved. Changes apply to the engine's shared controls file.</p><ControlsEditor text={controls} disabled={pending||savedControls===null} onChange={setControls}/><div className="actions"><button className="primary-button" disabled={pending||!controlsDirty} onClick={()=>void exclusive(async()=>{await api.saveControls(controls);setSavedControls(controls);notify("Controls saved.");})}>Save controls</button><button className="secondary-button" disabled={pending||savedControls===null} onClick={()=>controlsDirty?setDialog("defaultControls"):void loadControls(true)}>Load defaults</button><button className="secondary-button" disabled={pending} onClick={()=>controlsDirty?setDialog("reloadControls"):void loadControls()} >Reload</button>{controlsDirty&&<span className="dirty-label">Unsaved changes</span>}</div></GlowCard></>}
    </>}
-  </motion.section></AnimatePresence></main></div>
+  </WorkspaceScreen></AnimatePresence></main></div>
   <footer className="runtime-bar">
    <div className="runtime-identity"><Fox size={35}/><div><strong>NightFox Runtime</strong><small>LOCAL SESSION</small></div></div>
    <div className="runtime-summary" role="status" aria-live="polite">
     <span className={"runtime-state "+status.state}><i/>{stopping?"Stopping":status.state==="preparing"?"Preparing":status.state==="running"?"Running":status.state==="error"?"Error":"Idle"}</span>
     <div className="runtime-copy"><strong>{status.message}</strong>{progress&&<small>{progress.detail}{pct!==null?" · "+pct+"%":""}</small>}</div>
-    {progress&&<div className="runtime-progress" role="progressbar" aria-label={progress.stage} aria-valuenow={pct??undefined} aria-valuemin={0} aria-valuemax={100}><motion.div className={pct===null?"indeterminate":"determinate"} initial={false} animate={{width:pct===null?"35%":pct+"%"}} transition={{duration:motionOn ? .30 : 0,ease:[.2,.8,.2,1]}}/></div>}
+    {progress&&<div className="runtime-progress" role="progressbar" aria-label={progress.stage} aria-valuenow={pct??undefined} aria-valuemin={0} aria-valuemax={100}><motion.div className={pct===null?"indeterminate":"determinate"} initial={false} animate={{width:pct===null?"35%":pct+"%"}} transition={{duration:motionOn&&focused ? .22 : 0,ease:[.2,.8,.2,1]}}/></div>}
    </div>
    <div className="runtime-actions">{view?.run.canSkip&&<button className="secondary-button" disabled={pending||stopping} onClick={()=>void action(api.skip)}>Skip warm-up</button>}
     {view?.run.canRestart&&<button className="secondary-button" disabled={pending||stopping} onClick={()=>setDialog("restart")}><RefreshCw size={15}/> Restart</button>}
     {busy?<button className="secondary-button stop-button" disabled={pending||stopping} onClick={()=>void action(api.stop)}><Square size={14}/> {stopping?"Stopping…":"Stop"}</button>:page!=="play"&&<button className="primary-button" disabled={!view||locked} onClick={()=>void start()}><Play size={15}/> {view?.gameReady?"Launch":"Add build"}</button>}
    </div>
   </footer>
-  <AnimatePresence>{notice&&<motion.div className="toast" role="status" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} exit={{opacity:0,y:12}}>{notice}<button onClick={()=>setNotice("")} aria-label="Dismiss"><X size={15}/></button></motion.div>}</AnimatePresence>
-  {dialog&&<ConfirmDialog key={dialog} motionOn={motionOn} title={dialog==="memory"?"Memory warning":dialog==="recommended"?"Apply recommended settings?":dialog==="agility"?"Install Direct3D 12 runtime?":dialog==="restart"?"Restart the game?":dialog==="defaultControls"?"Replace the controls draft?":dialog==="mfgEnable"?"Enable optional MFG Unlocker?":dialog==="mfgInstall"?"Verify / install MFG Unlocker?":dialog==="mfgTest"?"Run strict MFG GPU test?":dialog==="dlssTest"?"Run Streamline diagnostics?":dialog==="closeDrafts"?"Close with unsaved drafts?":dialog==="importVip"?"Import the previous NightFox profile?":"Discard unsaved controls?"} confirmText={dialog==="memory"?"Launch anyway":dialog==="agility"?"Install":dialog==="restart"?"Restart":"Continue"} onCancel={()=>setDialog(null)} onConfirm={()=>{
+  <AnimatePresence>{notice&&<motion.div className={"toast"+(noticeError?" toast-error":"")} role={noticeError?"alert":"status"} initial={uiMotion?{opacity:0,y:9,scale:.98}:false} animate={{opacity:1,y:0,scale:1}} exit={uiMotion?{opacity:0,y:6}:{opacity:1}}>{notice}<button onClick={dismissNotice} aria-label="Dismiss"><X size={15}/></button></motion.div>}</AnimatePresence>
+  {quickOpen&&!dialog&&<QuickJump motionOn={uiMotion} onClose={()=>setQuickOpen(false)} onChoose={openJump}/>}
+  {dialog&&<ConfirmDialog key={dialog} motionOn={uiMotion} title={dialog==="memory"?"Memory warning":dialog==="recommended"?"Apply recommended settings?":dialog==="agility"?"Install Direct3D 12 runtime?":dialog==="restart"?"Restart the game?":dialog==="defaultControls"?"Replace the controls draft?":dialog==="mfgEnable"?"Enable optional MFG Unlocker?":dialog==="mfgInstall"?"Verify / install MFG Unlocker?":dialog==="mfgTest"?"Run strict MFG GPU test?":dialog==="dlssTest"?"Run Streamline diagnostics?":dialog==="closeDrafts"?"Close with unsaved drafts?":dialog==="importVip"?"Import the previous NightFox profile?":"Discard unsaved controls?"} confirmText={dialog==="memory"?"Launch anyway":dialog==="agility"?"Install":dialog==="restart"?"Restart":"Continue"} onCancel={()=>setDialog(null)} onConfirm={()=>{
     const next=dialog;setDialog(null);
     if(next==="memory")void start(true);
     else if(next==="recommended")void mutate(api.recommended);
@@ -293,7 +328,7 @@ export default function App(){
     else if(next==="mfgTest")void action(()=>api.graphicsProbe(true));
     else if(next==="dlssTest")void action(()=>api.graphicsProbe(false));
     else if(next==="closeDrafts")void appWindow.close().catch(fail);
-    else if(next==="importVip")void exclusive(async()=>{setView(await api.importVip());const text=await api.controls();setControls(text);setSavedControls(text);setExtraDraft(null);setNotice("Previous profile imported. Current settings were backed up; original saves were not moved. Review graphics before launch.");});
+    else if(next==="importVip")void exclusive(async()=>{setView(await api.importVip());const text=await api.controls();setControls(text);setSavedControls(text);setExtraDraft(null);notify("Previous profile imported. Current settings were backed up; original saves were not moved. Review graphics before launch.");});
     else void loadControls(next==="defaultControls");
   }}>
    <p>{dialog==="memory"?"The current Windows commit limit or remaining commit memory is below NightFox's recommendation. Close memory-intensive programs or review the page file. Launching may fail.":dialog==="recommended"?"Resolution is selected using detected VRAM. Experimental frame generation is disabled and the 30 fps target is used, with DLSS Balanced if available. Existing saves and paths are unchanged.":dialog==="agility"?"NightFox will ask the engine to retrieve Microsoft's signed Agility SDK from NuGet. No game files will be downloaded.":dialog==="restart"?"The current game process will stop and NightFox will start the same configuration again. Unsaved in-game progress may be lost.":dialog==="defaultControls"?"Your unsaved control edits will be replaced by the engine defaults. They will only be written when you press Save controls.":dialog==="mfgEnable"?"This enables the optional third-party mod for RTX 20/30 and selects DLSS Balanced, 2×, fullscreen and 30 fps. It is not official NVIDIA support and no installation occurs until you explicitly choose Verify / Install.":dialog==="mfgInstall"?"The engine will verify the pinned v1.7.2 DLL and, if necessary, download the pinned release from its official GitHub repository. Archive and DLL hashes are checked. No game or system files are replaced.":dialog==="mfgTest"?"A synthetic 1920×1080 GPU scene will open using the selected loader and multiplier. The test requires actual matching present samples; it does not start your game or guarantee gameplay stability.":dialog==="dlssTest"?"The engine will run a synthetic Streamline device test. A completed command is not proof of supported graphics features; inspect dlss-test.log.":dialog==="closeDrafts"?"Unsaved controls and advanced overrides will be discarded. Saved settings are retained.":dialog==="importVip"?"The previous %LOCALAPPDATA%/NightFox profile will be copied into this manager after backing up current settings and controls. Existing saves remain in place. MFG is disabled until you explicitly opt in again.":"Your unsaved control edits will be discarded and the saved controls will be loaded."}</p>

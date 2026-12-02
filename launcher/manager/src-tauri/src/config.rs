@@ -109,6 +109,10 @@ pub fn local() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).
 pub fn dir() -> PathBuf { local().join("foxhound") }
 pub fn logs() -> PathBuf { dir().join("logs") }
 pub fn controls() -> PathBuf { dir().join("controls.txt") }
+pub fn cache_unavailable(c:&Config)->bool{
+    let configured=get(c,"cache_dir");
+    !configured.is_empty()&&(!Path::new(configured).is_absolute()||!Path::new(configured).is_dir())
+}
 pub fn cache(c: &Config) -> PathBuf {
     let p = PathBuf::from(get(c,"cache_dir"));
     if p.is_dir() { p } else if get(c,"save_layout")=="vip" {local().join("NightFox").join("cache")} else { local().join("victory").join("cache") }

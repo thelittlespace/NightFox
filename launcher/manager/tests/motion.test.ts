@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { approach, canAnimate, clamp, pointerUnit } from "../src/lib/motion.ts";
+import { approach, canAnimate, clamp, pointerUnit, motionMode, sceneBudget, frameStep, scrollOffset } from "../src/lib/motion.ts";
 
 test("pointer depth is bounded and zero-sized views remain neutral", () => {
   assert.deepEqual(pointerUnit(50, 25, 100, 50), { x: 0, y: 0 });
@@ -36,4 +36,21 @@ test("coastal layers remain bundled local vector artwork", () => {
   const sky = readFileSync(new URL("../src/assets/nightfox-coast.svg",import.meta.url),"utf8");
   assert.match(sky,/id="foxglow"/);
   assert.match(sky,/M580 762v-62/);
+});
+
+test("motion modes migrate old preferences and bound GPU work",()=>{
+ assert.equal(motionMode("on"),"balanced");assert.equal(motionMode("off"),"off");assert.equal(motionMode("cinematic"),"cinematic");
+ assert.equal(sceneBudget("off",3840,2160,3).fps,0);
+ assert.equal(sceneBudget("balanced",3840,2160,3).count,36);
+ assert.equal(sceneBudget("cinematic",3840,2160,3).count,64);
+ assert.ok(sceneBudget("balanced",3840,2160,3).ratio<=1.15);
+ assert.equal(sceneBudget("cinematic",0,2160,2).count,0);
+});
+test("frame pacing caps work and discards long inactive deltas",()=>{
+ assert.equal(frameStep(110,100,30).draw,false);
+ assert.equal(frameStep(116,100,60).draw,true);
+ assert.equal(frameStep(10000,100,60).dt,.08);
+ assert.equal(frameStep(100,0,0).draw,false);
+ assert.equal(scrollOffset(300,120),120);
+ assert.equal(scrollOffset(-10,120),0);
 });

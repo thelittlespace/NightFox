@@ -38,6 +38,7 @@ export function optionDisabled(view:View,key:string,value:string):boolean{
 export function launchIssue(view:View):string|null {
  if(view.configError)return view.configError;
  if(!view.engineReady)return "The NightFox engine (nightfox-engine.exe or victory.exe) is missing next to NightFox.exe.";
+ if(view.cacheUnavailable)return "The configured shader cache folder is unavailable. Check Library or restore the default cache.";
  if(!view.agilityReady)return "Install the Microsoft Direct3D 12 runtime in System.";
  const c=view.config;
  if(c.build==="diag"&&!view.diagReady)return "The diagnostic engine is missing. Select Release in Settings.";
@@ -45,6 +46,7 @@ export function launchIssue(view:View):string|null {
  if(optionDisabled(view,"framegen",c.framegen))return "The selected frame generation mode is unavailable. Review Settings and System.";
  if(c.framegen==="lossless"&&c.display!=="windowed")return "Lossless Scaling requires windowed mode.";
  if(isDlssFg(c.framegen)&&c.display!=="fullscreen")return "DLSS frame generation requires fullscreen display mode.";
+ if(usesMfg(view)&&view.mfgCacheState==="invalid")return "MFG Unlocker failed integrity verification. Use Verify / Install to repair it.";
  if(usesMfg(view)&&!view.mfgCachePresent)return "Verify / Install the optional MFG Unlocker in DLSS & Frame Generation.";
  if(["fsr","lossless"].includes(c.framegen)&&["quality","dlaa"].includes(c.dlss))return "Use Balanced, Performance or Off for this frame generation mode.";
  return null;

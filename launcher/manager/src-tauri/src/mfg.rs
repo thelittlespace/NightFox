@@ -2,7 +2,7 @@
 //! Based on the existing NightFox VIP branch; no mod DLL is shipped.
 use crate::{config::{self, Config, err, get},system::Specs,launch};
 use sha2::{Sha256,Digest};
-use std::{collections::BTreeMap,fs::{self,File},io::Read,os::windows::fs::MetadataExt,path::{Path,PathBuf}};
+use std::{collections::BTreeMap,fs::{self,File},io::Read,os::windows::fs::MetadataExt,path::{Path,PathBuf},sync::{Mutex,OnceLock},time::SystemTime};
 use serde::Serialize;
 
 const VERSION:&str="v1.7.2";
@@ -31,10 +31,36 @@ pub fn verify()->Result<(),String>{
     let path=cache();
     for p in path.ancestors().take(4){reject_link(p)?;}
     if !path.is_file(){return Err("MFG Unlocker is not installed. Use Verify / Install in Graphics first.".into());}
+    let len=fs::metadata(&path).map_err(err)?.len();
+    if len==0||len>128*1024*1024{return Err("Unexpected MFG DLL size. Verify / Install to repair the cache.".into());}
     if sha256(&path)?!=DLL_SHA256{return Err("Cached MFG Unlocker failed SHA-256. Use Verify / Install to repair it.".into());}
     Ok(())
 }
 pub fn cache_present()->bool{cache().is_file()}
+type CachedDigest=(u64,SystemTime,&'static str);
+static CACHE_STATUS:OnceLock<Mutex<Option<CachedDigest>>>=OnceLock::new();
+/// UI evidence only: rehash after a size/time change, not on each poll.
+/// Every actual install and launch still calls verify() with a fresh digest.
+pub fn cache_status()->&'static str{
+    if check_cache_location().is_err(){return "invalid";}
+    let path=cache();
+    let meta=match fs::metadata(&path){
+        Ok(m) if m.is_file()=>m,
+        Ok(_)=>return "invalid",
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+            if let Some(slot)=CACHE_STATUS.get(){*slot.lock().unwrap_or_else(|e|e.into_inner())=None;}
+            return "missing";
+        },
+        Err(_)=>return "invalid",
+    };
+    let len=meta.len();let Ok(time)=meta.modified()else{return "invalid"};
+    let mut slot=CACHE_STATUS.get_or_init(||Mutex::new(None)).lock().unwrap_or_else(|e|e.into_inner());
+    if let Some((old_len,old_time,status))=*slot{
+        if len==old_len&&time==old_time{return status;}
+    }
+    let status=if verify().is_ok(){"verified"}else{"invalid"};
+    *slot=Some((len,time,status));status
+}
 pub fn check_cache_location()->Result<(),String>{for p in cache().ancestors().take(4){reject_link(p)?;}Ok(())}
 fn copy_checked(src:&Path,dst:&Path)->Result<(),String>{
     reject_link(src)?;reject_link(dst)?;

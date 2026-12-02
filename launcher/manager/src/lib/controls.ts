@@ -27,3 +27,19 @@ export function keyboardVk(key:string,code:string,legacy:number):number{
  // Chromium on Windows exposes virtual-key values for navigation and OEM keys.
  return Number.isInteger(legacy)&&legacy>0&&legacy<=255?legacy:0;
 }
+
+export function filteredBindings(query:string){
+ const q=query.trim().toLocaleLowerCase();
+ return bindingNames.filter(name=>!q||(name+" "+controlLabels[name]).toLocaleLowerCase().includes(q));
+}
+export function duplicateBindings(text:string):{key:string;actions:string[]}[]{
+ const assignments=new Map<number,Set<string>>();
+ for(const action of bindingNames){
+  for(const value of controlValue(text,action).slice(0,2)){
+   if(!/^[0-9a-f]{1,2}$/i.test(value))continue;
+   const code=parseInt(value,16);if(!code)continue;
+   const set=assignments.get(code)||new Set<string>();set.add(action);assignments.set(code,set);
+  }
+ }
+ return [...assignments].filter(([,actions])=>actions.size>1).map(([code,actions])=>({key:keyLabel(hexKey(code)),actions:[...actions].map(a=>controlLabels[a])}));
+}

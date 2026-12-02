@@ -30,6 +30,8 @@ struct View {
     streamline_missing: Vec<String>,
     fidelityfx_path: String,
     mfg_cache_present: bool,
+    mfg_cache_state: &'static str,
+    cache_unavailable: bool,
     mfg_probe: mfg::ProbeView,
     rtx_series: u32,
     vip_import_available: bool,
@@ -61,11 +63,11 @@ fn view(s: &AppState) -> View {
         streamline_path:config::streamline_dir(&c).map(|p|p.to_string_lossy().into()),
         streamline_missing:config::sdk_missing(&c),
         fidelityfx_path:config::fsr_dir(&c,&here).to_string_lossy().into(),
-        mfg_cache_present:mfg::cache_present(),mfg_probe:mfg::report_view(s.mfg_report.lock().unwrap().as_ref(),&c,&s.specs,&here),rtx_series:system::rtx_series(&s.specs),vip_import_available:config::vip_exists(),save_dir:config::save_dir(&c).to_string_lossy().into(),
+        mfg_cache_present:mfg::cache_present(),mfg_cache_state:mfg::cache_status(),cache_unavailable:config::cache_unavailable(&c),mfg_probe:mfg::report_view(s.mfg_report.lock().unwrap().as_ref(),&c,&s.specs,&here),rtx_series:system::rtx_series(&s.specs),vip_import_available:config::vip_exists(),save_dir:config::save_dir(&c).to_string_lossy().into(),
         game_ready:Path::new(get(&c,"game_exe")).is_file(),
         agility_ready:s.specs.os_build>=22000 || s.specs.os_build==0 || here.join("D3D12").join("D3D12Core.dll").is_file(),
         commit_mb:system::commit_mb(), busy:run.busy,run,config_error:s.config_error.clone(),available_commit_mb:system::available_commit_mb(),hags:system::hags(),fsr_ready:config::fsr_ready(&c,&here),version:env!("CARGO_PKG_VERSION"),
-        cache_dir:config::cache(&c).to_string_lossy().into(), log_dir:config::logs().to_string_lossy().into(), config:c,
+        cache_dir:if config::cache_unavailable(&c){get(&c,"cache_dir").to_owned()}else{config::cache(&c).to_string_lossy().into()}, log_dir:config::logs().to_string_lossy().into(), config:c,
     }
 }
 fn writable(s:&AppState)->Result<(),String>{if let Some(e)=&s.config_error{Err(e.clone())}else{Ok(())}}
@@ -139,7 +141,7 @@ fn default_controls()->String{config::DEFAULT_CONTROLS.into()}
 fn open_folder(kind:String,s:State<'_,AppState>)->Result<(),String>{
     let c=s.cfg.lock().unwrap();
     let p=match kind.as_str(){
-        "logs"=>config::logs(),"cache"=>config::cache(&c),"game"=>{let exe=Path::new(get(&c,"game_exe"));if !exe.is_file(){return Err("Select a game first.".into());}exe.parent().ok_or("Select a game first")?.into()},
+        "logs"=>config::logs(),"cache"=>{if config::cache_unavailable(&c){return Err("The configured cache folder is unavailable. Select or reset it first.".into());}config::cache(&c)},"game"=>{let exe=Path::new(get(&c,"game_exe"));if !exe.is_file(){return Err("Select a game first.".into());}exe.parent().ok_or("Select a game first")?.into()},
         "saves"=>config::save_dir(&c),
         "mfg"=>mfg::cache().parent().ok_or("No MFG cache")?.to_owned(),
         "engine"=>engine_dir(),_=>return Err("Unknown folder".into())
@@ -160,6 +162,7 @@ fn start(app:tauri::AppHandle,s:State<'_,AppState>,accept_memory:bool)->Result<(
     if !v.engine_ready || !v.game_ready {return Err("Select your own game executable and install nightfox-engine.exe or victory.exe next to NightFox.exe.".into());}
     if !v.agility_ready {return Err("Install the Microsoft Agility SDK using the prerequisite check first.".into());}
     if ((v.commit_mb>0 && v.commit_mb<52*1024)||(v.commit_mb>0&&v.available_commit_mb<32*1024)) && !accept_memory {return Err("Current commit limit or available commit memory is low. Review the prerequisite warning.".into());}
+    if v.cache_unavailable{return Err("The configured shader cache is unavailable. Reconnect its drive, select another folder or restore the default.".into());}
     let cfg=v.config; let specs=s.specs.clone(); let run=s.run.clone();
     if get(&cfg,"build")=="diag" && !v.diag_ready {return Err("The diagnostic engine is missing.".into());}
     config::validate_launch(&cfg,&specs,&engine_dir())?;
@@ -194,21 +197,49 @@ fn import_vip(accepted:bool,s:State<'_,AppState>)->Result<View,String>{
     }
     Ok(view(&s))
 }
+fn latest_game_log(root:&Path)->Result<Option<PathBuf>,String>{
+    let entries=match std::fs::read_dir(root){
+        Ok(e)=>e,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(err(e)),
+    };
+    Ok(entries.flatten().filter_map(|entry|{
+        let kind=entry.file_type().ok()?;
+        if !kind.is_file()||kind.is_symlink(){return None;}
+        let name=entry.file_name();let n=name.to_str()?.strip_prefix("nightfox-run-")?.strip_suffix(".log")?.parse::<u128>().ok()?;
+        Some((n,entry.path()))
+    }).max_by_key(|(n,_)|*n).map(|(_,path)|path))
+}
 #[tauri::command]
 fn diagnostic_log(kind:String)->Result<String,String>{
     use std::io::{Read,Seek,SeekFrom};
-    let name=match kind.as_str(){
-        "mfg-install"=>"get-mfg.log","mfg-test"=>"mfg-test.log","dlss-test"=>"dlss-test.log",
-        "prepare"=>"nightfox-prepare.log","agility"=>"get-d3d12.log",_=>return Err("Unknown diagnostic log.".into())
+    let root=config::logs();
+    let path=if kind=="game"{
+        let Some(path)=latest_game_log(&root)? else{return Ok("No game log yet. Launch a local game first.".into());};path
+    }else{
+        let name=match kind.as_str(){
+            "mfg-install"=>"get-mfg.log","mfg-test"=>"mfg-test.log","dlss-test"=>"dlss-test.log",
+            "prepare"=>"nightfox-prepare.log","agility"=>"get-d3d12.log",_=>return Err("Unknown diagnostic log.".into())
+        };
+        root.join(name)
     };
-    let path=config::logs().join(name);
     let mut f=match std::fs::File::open(&path){
         Ok(f)=>f,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok("No log yet. Run the corresponding operation first.".into()),Err(e)=>return Err(err(e))
     };
     let len=f.metadata().map_err(err)?.len();let start=len.saturating_sub(65536);
     f.seek(SeekFrom::Start(start)).map_err(err)?;
     let mut bytes=Vec::new();f.take(65536).read_to_end(&mut bytes).map_err(err)?;
-    Ok(format!("{}{}",if start>0{"[Last 64 KiB]\n"}else{""},String::from_utf8_lossy(&bytes)))
+    let bytes=if start>0{bytes.iter().position(|b|*b==b'\n').map(|i|&bytes[i+1..]).unwrap_or(&bytes)}else{&bytes};
+    Ok(format!("{}\n{}{}",path.file_name().unwrap_or_default().to_string_lossy(),if start>0{"[Last 64 KiB]\n"}else{""},String::from_utf8_lossy(bytes)))
+}
+#[cfg(test)]
+mod diagnostic_tests{
+    use super::*;
+    #[test]fn latest_game_log_uses_numeric_session_names_only(){
+        let d=tempfile::tempdir().unwrap();
+        assert!(latest_game_log(d.path()).unwrap().is_none());
+        for name in ["nightfox-run-9.log","nightfox-run-100.log","nightfox-run-99.log","nightfox-run-z.log","unrelated.log"]{std::fs::write(d.path().join(name),"test").unwrap();}
+        std::fs::create_dir(d.path().join("nightfox-run-200.log")).unwrap();
+        assert_eq!(latest_game_log(d.path()).unwrap().unwrap(),d.path().join("nightfox-run-100.log"));
+    }
 }
 #[tauri::command]
 fn enable_mfg(accepted:bool,s:State<'_,AppState>)->Result<View,String>{
