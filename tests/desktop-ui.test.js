@@ -30,3 +30,14 @@ test('frontend contains no remote URLs or arbitrary command endpoint',()=>{
  assert.ok(host.includes('Unknown launcher action'));
  assert.ok(host.includes('!LocalPage(e.Source)'));
 });
+
+test('bridge requires explicit UI actions and an exact MFG test identity',()=>{
+ const js=read('launcher/ui/app.js'),host=read('launcher/ModernLauncher.cs'),html=read('launcher/ui/index.html');
+ assert.ok(html.includes('id="cancel-test"'));
+ assert.ok(js.includes("send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult)"));
+ assert.ok(host.includes('testKey == TestIdentity(env)'));
+ assert.ok(host.includes('File.GetLastWriteTimeUtc(Victory).Ticks'));
+ assert.ok(host.includes('info.LastWriteTimeUtc.Ticks'));
+ assert.ok(host.includes('diagnosticCancelled = true'));
+ assert.ok(host.includes('Settings.Environment_(store, card, false)'));
+});

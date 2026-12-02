@@ -2681,6 +2681,9 @@ namespace NightFox
                     int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
+#if NIGHTFOX_WEBVIEW
+                    Ui(delegate { installState = "Verifiziert"; });
+#endif
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                 toolEnv.Remove("VICTORY_MFG_WINMM_PROXY");

@@ -158,11 +158,15 @@ namespace NightFox
                 await modern.Initialize();
                 if (modern == null || IsDisposed) return;
                 modern.Control.Visible = true;
+                for (int attempt = 0; attempt < 80 && modern != null && !modern.Ready; attempt++)
+                    await Task.Delay(100);
+                if (modern == null || IsDisposed) return;
+                if (!modern.Ready) { ModernFailed("Desktop UI did not complete its startup handshake."); return; }
                 shell.Visible = false;
                 // Hash only once initially, off the UI thread; recheck every
                 // actual installation or test, not on every page change.
                 bool verified = await Task.Run(delegate { return MfgProxy.Installed(); });
-                if (!diagnosticBusy) installState = verified ? "Verifiziert" : "Nicht installiert / nicht verifiziert";
+                if (!diagnosticBusy && installState == "Noch nicht geprüft") installState = verified ? "Verifiziert" : "Nicht installiert / nicht verifiziert";
                 PublishModern();
             }
             catch (Exception ex) { ModernFailed("WebView2 could not start: " + ex.Message); }
@@ -177,6 +181,7 @@ namespace NightFox
                 File.AppendAllText(Path.Combine(Store.LogDir, "launcher-ui.log"), DateTime.Now.ToString("o") + " " + error + "\r\n");
             }
             catch (Exception) { }
+            if (diagnosticBusy) { diagnosticCancelled = true; EndProcess(tool); }
             WebSurface old = modern;
             modern = null;
             if (old != null)
@@ -221,7 +226,18 @@ namespace NightFox
             foreach (KeyValuePair<string, string> item in env)
                 if (item.Key != "VICTORY_MFG_WINMM_PROXY") entries.Add(item.Key + "=" + item.Value);
             entries.Sort(StringComparer.Ordinal);
-            return Victory + "|" + File.GetLastWriteTimeUtc(Victory).Ticks + "|" +
+            string sdk;
+            if (env.TryGetValue("VICTORY_STREAMLINE_DIR", out sdk))
+            {
+                foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" })
+                {
+                    try {
+                        FileInfo info = new FileInfo(Path.Combine(sdk, file));
+                        entries.Add(file + ":" + (info.Exists ? info.Length + ":" + info.LastWriteTimeUtc.Ticks : "missing"));
+                    } catch (Exception) { entries.Add(file + ":unavailable"); }
+                }
+            }
+            return Victory + "|" + File.GetLastWriteTimeUtc(Victory).Ticks + "|" + card.Name + "|" +
                 store.Get("mfg_loader", "winmm") + "|" + string.Join("\n", entries.ToArray());
         }
 

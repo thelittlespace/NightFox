@@ -69,3 +69,5 @@ everyone re-clone.
 
 
 The original NightFox logo, icon and favicon under `branding/` are artwork created for this fork, not game data. Only `branding/nightfox.png`, `branding/icon.png` and `branding/favicon.ico` are explicitly allowed in `xtask/src/policy.rs`; other images and binaries remain subject to the existing policy. Internal crate names are unchanged.
+
+The desktop launcher adds an explicit path-scoped allowlist for its six HTML/CSS/JavaScript source files, application config and JavaScript smoke test. They still pass all existing text, size, magic and encoded-data checks. The verified WebView2 SDK is restored under ignored `target/` and is not committed. The authorized VIP-derived text source has its provenance in `launcher/VIP-ORIGIN.md`.
