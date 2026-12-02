@@ -35,7 +35,7 @@ const literal=v=>JSON.stringify(v).replace(/</g,'\\u003c');
 async function browserTest(child,fixture){
  const assert=(value,message)=>{if(!value)throw Error(message);};
  const sizes=[[1280,800],[1024,640],[800,500],[640,420],[480,340],[360,280]];
- const routes=['home','setup','graphics','mfg','performance','system','storage','diagnostics'];
+ const routes=['home','setup','graphics','upscaling','mfg','performance','system','storage','diagnostics'];
  async function check(width,height){
   const frame=document.createElement('iframe');frame.style.cssText='position:absolute;left:0;top:0;border:0;width:'+width+'px;height:'+height+'px';
   const loaded=new Promise(resolve=>frame.onload=resolve);frame.srcdoc=child;document.body.append(frame);await loaded;
@@ -43,7 +43,22 @@ async function browserTest(child,fixture){
    const w=frame.contentWindow,d=w.document,main=d.getElementById('main'),footer=d.querySelector('.launchbar'),header=d.querySelector('.topbar');
    const label=width+'x'+height;w.__deliver(fixture);
    for(const route of routes){w.nav(route);assert(d.getElementById('page').innerHTML.length>100,label+' empty '+route);}
-   w.nav('mfg');const detail=d.getElementById('detail-framegen');assert(detail,label+' missing details');detail.open=true;
+   assert(d.querySelectorAll('#nav button').length===5,label+' main navigation not consolidated');
+   w.nav('graphics');const tabs=d.getElementById('graphics-tabs');
+   assert(tabs&&tabs.querySelectorAll('[role=tab]').length===5,label+' missing graphics tabs');
+   assert(d.querySelector('#nav [data-page=graphics]').getAttribute('aria-current')==='page',label+' graphics parent not active');
+   assert(d.querySelector('[data-option=resolution]')&&!d.querySelector('[data-option=dlss]'),label+' display/upscaling not separated');
+   const displayTab=d.getElementById('graphics-tab-graphics');
+   displayTab.focus({preventScroll:true});displayTab.dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+   assert(d.querySelector('[data-option=dlss]')&&!d.querySelector('[data-option=resolution]'),label+' keyboard tab navigation failed');
+   assert(d.activeElement.id==='graphics-tab-upscaling',label+' active tab lost focus');
+   d.getElementById('graphics-tab-performance').click();
+   assert(d.querySelector('[data-option=fps]')&&!d.querySelector('[data-option=dlss]'),label+' inactive tab content leaked');
+   const rail=d.getElementById('graphics-tabs'),last=d.getElementById('graphics-tab-performance');
+   assert(last.getBoundingClientRect().right<=rail.getBoundingClientRect().right+1,label+' selected tab not visible');
+   w.nav('home');d.querySelector('#nav [data-page=graphics]').click();
+   assert(d.querySelector('[data-option=fps]'),label+' graphics tab selection not remembered');
+   d.getElementById('graphics-tab-mfg').click();const detail=d.getElementById('detail-framegen');assert(detail,label+' missing details');detail.open=true;
    const page=d.getElementById('page'),end=page.lastElementChild;
    if(height>300){
     assert(main.clientHeight>0,label+' zero main height');

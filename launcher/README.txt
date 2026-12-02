@@ -166,3 +166,11 @@ and startup errors retain the static original mark.
 
 The startup screen embeds a 160-pixel version of the original icon for clearer
 localized motion; the existing Windows shortcut and favicon are unchanged.
+
+Desktop graphics navigation: the five main entries are Start, Grafik, Speicher,
+Diagnose and System & Profile. Grafik includes a horizontal tab strip for
+Einrichtung, Anzeige, Upscaling, Frame Generation and Leistung. Only the
+active tab is rendered. The current graphics tab, its scroll position and
+expanded details are remembered during the session. Use Left/Right or Home/End
+with tab focus; narrow windows scroll the tab strip horizontally. Existing
+settings, engine commands, MFG diagnostics and storage cleanup are unchanged.

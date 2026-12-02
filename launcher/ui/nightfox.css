@@ -132,3 +132,42 @@ textarea { width:100%; min-height:120px; padding:11px; border:1px solid #4d4965;
 
 /* NightFox storage center, matching VIP's explicit file selection. */
 .storage-volumes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.storage-volume{min-width:0;background:#17192b;border:1px solid var(--edge-soft);border-radius:11px;padding:13px}.storage-volume:last-child{grid-column:1/-1}.storage-percent{color:var(--accent);font-weight:650;font-size:13px;flex:none}.storage-track{height:7px;background:#30324a;border-radius:20px;overflow:hidden;margin:8px 0}.storage-track span{height:100%;display:block;background:linear-gradient(90deg,#6975d7,#ad8de8);border-radius:20px}.storage-category{margin-top:19px;border-top:1px solid var(--edge-soft);padding-top:17px}.storage-files{display:grid;gap:7px;margin-top:12px;padding:2px}.storage-file{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:start;padding:12px;background:#17192b;border:1px solid var(--edge-soft);border-radius:9px;cursor:pointer}.storage-file:has(input:checked){border-color:var(--accent);background:#29243f}.storage-file input{accent-color:#a78be9;width:17px;height:17px;margin:2px 0 0}.storage-file span{min-width:0;display:grid;gap:4px}.storage-file small,.storage-file code{font-size:11px;color:var(--muted);overflow-wrap:anywhere;white-space:normal}.storage-file code{font-family:Consolas,monospace}.storage-file b{font-size:12px;white-space:nowrap}.storage-delete{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px;padding-top:15px;border-top:1px solid var(--edge)}.storage-delete .primary{background:#713d68;border-color:#c88cae}.storage-delete .primary:hover:enabled{background:#8c4c80}@media(max-width:850px){.storage-volumes{grid-template-columns:1fr}.storage-volume:last-child{grid-column:auto}}@media(max-width:550px){.storage-file{grid-template-columns:20px minmax(0,1fr)}.storage-file b{grid-column:2}.storage-delete{flex-wrap:wrap}}
+
+/* One Graphics workspace. The tab strip is independently scrollable only
+   horizontally; the existing main viewport remains the vertical scroller. */
+.graphics-nav {
+  min-width:0; padding:6px; border:1px solid var(--edge);
+  background:#181a2b; border-radius:14px; box-shadow:0 6px 20px #090a191a;
+}
+.graphics-tabs {
+  min-width:0; max-width:100%; display:flex; flex-wrap:nowrap; gap:5px;
+  overflow-x:auto; overflow-y:hidden; padding:4px;
+  overscroll-behavior-x:contain; scrollbar-width:thin;
+  scrollbar-color:#665d88 #181a2b;
+}
+.graphics-tabs button {
+  flex:1 0 auto; min-width:max-content; min-height:42px; white-space:nowrap;
+  justify-content:center; padding:9px 13px;
+  border:1px solid transparent; background:transparent; color:var(--muted);
+  font-size:12px; font-weight:650; border-radius:9px;
+}
+.graphics-tabs button:hover:enabled { color:var(--ink); background:#292b43; border-color:#4b4764; }
+.graphics-tabs button.active {
+  color:#eee7ff; background:linear-gradient(115deg,#403459,#302e49);
+  border-color:#8571bb; box-shadow:inset 0 -2px var(--accent);
+}
+.graphics-tabs button.active svg { color:var(--accent); }
+.graphics-tabs button:focus-visible { outline-offset:-3px; }
+.graphics-tabs .nebula-icon { width:16px; height:16px; }
+.graphics-tabs::-webkit-scrollbar { height:8px; }
+.graphics-tabs::-webkit-scrollbar-track { background:#181a2b; }
+.graphics-tabs::-webkit-scrollbar-thumb { background:#665d88; border:2px solid #181a2b; border-radius:8px; }
+.graphics-content { display:grid; align-content:start; gap:16px; min-width:0; }
+.graphics-content>* { min-width:0; }
+.graphics-content .metrics + .option { margin-top:12px; }
+@media(min-height:521px) {
+  .graphics-nav { position:sticky; top:0; z-index:3; }
+  html[data-page=graphics] #main { scroll-padding-top:80px; }
+}
+@media(max-width:900px) { .graphics-tabs button { padding:8px 11px; } }
+@media(max-width:700px) { .graphics-nav { padding:3px; } .graphics-tabs { gap:3px; } .graphics-tabs button { padding:8px 10px; min-height:38px; } }

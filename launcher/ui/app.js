@@ -1,14 +1,37 @@
 'use strict';
 // A single local runtime. The native host is authoritative for all actions.
 const bridge=window.chrome?.webview;
-const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Grafik','Auflösung, Darstellung und DLSS.','system'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],storage:['Speicher','Lokale Dateireste prüfen, auswählen und bereinigen.','storage'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
-const state={page:'home',data:null,pending:false,paintAcknowledged:false,draftExtra:null,scrollByPage:Object.create(null),presentationByPage:Object.create(null),logScroll:Object.create(null),logTab:'game',renderedPage:'',cleanerScanId:null,cleanerSelected:[],cleanerExpiredFlag:false};
+const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Anzeige','Auflösung und Darstellung des Spielfensters.','system'],upscaling:['Upscaling','DLSS und Renderauflösung konfigurieren.','runtimes'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],storage:['Speicher','Lokale Dateireste prüfen, auswählen und bereinigen.','storage'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
+const graphicsTabs=Object.freeze(['setup','graphics','upscaling','mfg','performance']);
+const isGraphics=page=>graphicsTabs.includes(page);
+const mainPage=page=>isGraphics(page)?'graphics':page;
+const state={page:'home',graphicsTab:'graphics',data:null,pending:false,paintAcknowledged:false,draftExtra:null,scrollByPage:Object.create(null),presentationByPage:Object.create(null),logScroll:Object.create(null),logTab:'game',renderedPage:'',cleanerScanId:null,cleanerSelected:[],cleanerExpiredFlag:false};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));}
 function btn(action,label,icon='',primary=false,disabled=false){return '<button data-action="'+esc(action)+'" class="'+(primary?'primary':'quiet')+'" '+(disabled?'disabled':'')+'>'+(icon?nebulaIcon(icon):'')+esc(label)+'</button>';}
 function pageScroller(){return window.innerHeight<=300&&document.scrollingElement?document.scrollingElement:$('main');}
 function saveLogScroll(){const log=$('log-view');if(state.page==='diagnostics'&&log)state.logScroll[state.logTab]=log.scrollTop;}
-function nav(page){const next=Object.hasOwn(pages,page)?page:'home';if(next!==state.page){state.scrollByPage[state.page]=pageScroller().scrollTop;saveLogScroll();const presentation=captureRenderState($('page'),state);if(presentation)state.presentationByPage[state.page]={...presentation,focus:null};}state.page=next;document.documentElement.dataset.page=next;render();}
+function nav(page){const next=Object.hasOwn(pages,page)?page:'home';if(next!==state.page){state.scrollByPage[state.page]=pageScroller().scrollTop;saveLogScroll();const presentation=captureRenderState($('page'),state);if(presentation)state.presentationByPage[state.page]={...presentation,focus:null};}state.page=next;if(isGraphics(next))state.graphicsTab=next;document.documentElement.dataset.page=mainPage(next);render();}
+function openGraphics(){nav(state.graphicsTab);}
+function selectGraphicsTab(key){
+ if(!isGraphics(key))return;
+ nav(key);
+ const tab=$('graphics-tab-'+key);if(tab&&typeof tab.focus==='function')tab.focus({preventScroll:true});
+}
+function graphicsTabsMarkup(body){
+ const current=state.page;
+ return '<div class="graphics-nav"><div id="graphics-tabs" class="graphics-tabs" role="tablist" aria-label="Grafikbereiche" aria-orientation="horizontal">'+
+ graphicsTabs.map(key=>'<button type="button" role="tab" id="graphics-tab-'+key+'" data-graphics-tab="'+key+'" aria-controls="graphics-content" aria-selected="'+(key===current)+'" tabindex="'+(key===current?'0':'-1')+'" class="'+(key===current?'active':'')+'">'+nebulaIcon(pages[key][2])+'<span>'+esc(pages[key][0])+'</span></button>').join('')+
+ '</div></div><div class="graphics-content" id="graphics-content" role="tabpanel" aria-labelledby="graphics-tab-'+current+'">'+body+'</div>';
+}
+function revealGraphicsTab(){
+ const bar=$('graphics-tabs'),tab=$('graphics-tab-'+state.page);
+ if(!bar||!tab||typeof bar.getBoundingClientRect!=='function'||typeof tab.getBoundingClientRect!=='function')return;
+ const view=bar.getBoundingClientRect(),item=tab.getBoundingClientRect();
+ const left=view.left+bar.clientLeft+5,right=view.left+bar.clientLeft+bar.clientWidth-5;
+ if(item.left<left)bar.scrollLeft+=item.left-left;
+ else if(item.right>right)bar.scrollLeft+=item.right-right;
+}
 function send(action,key='',value=''){if(!bridge||state.pending)return;if((action==='play'||action==='test-mfg')&&extraDirty()){nav('system');return;}if(action==='play'&&state.data?.framegenProblem){nav('mfg');return;}state.pending=true;setBusy();try{bridge.postMessage(JSON.stringify({action,key,value}));}catch(error){state.pending=false;setBusy();$('status').textContent='Lokale Verbindung fehlgeschlagen: '+String(error);}}
 function extraDirty(){return state.draftExtra!==null&&state.draftExtra!==(state.data?.extra??'');}
 function discardExtra(){state.draftExtra=null;const editor=$('extra');if(editor)editor.value=state.data?.extra??'';render();}
@@ -124,8 +147,8 @@ function cleanerPanel(d){
 
 function render(){
  const d=state.data,root=$('page'),current=captureRenderState(root,state),same=state.renderedPage===state.page,scope=same?current:state.presentationByPage[state.page],scroll=same?pageScroller().scrollTop:(state.scrollByPage[state.page]||0);if(same)saveLogScroll();
- const [heading,sub]=pages[state.page];$('heading').textContent=heading;$('crumb').textContent=heading.toUpperCase();$('subtitle').textContent=sub;
- for(const n of document.querySelectorAll('#nav button')){const active=n.dataset.page===state.page;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');}
+ const [heading,sub]=pages[state.page],group=isGraphics(state.page);$('heading').textContent=group?'Grafik':heading;$('crumb').textContent=group?'GRAFIK / '+heading.toUpperCase():heading.toUpperCase();$('subtitle').textContent=sub;
+ for(const n of document.querySelectorAll('#nav button')){const active=n.dataset.page===mainPage(state.page);n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');}
  if(!d)return;
  $('version').textContent=d.version;$('ready').textContent=d.busy?'Vorgang läuft':d.engine&&d.gameReady?'Bereit zur Startprüfung':'Einrichtung erforderlich';$('ready').className='statusline '+(d.busy?'warn':d.engine&&d.gameReady?'good':'warn');$('status').textContent=d.settingsError?'Speicherfehler: '+d.settingsError:extraDirty()?'Ungespeicherte Engine-Optionen':d.status||'Nur lokal · keine Spieldateien enthalten';
  $('play').disabled=!d.engine||d.busy||state.pending;$('play').innerHTML=nebulaIcon('play')+'Spielen';
@@ -138,7 +161,15 @@ function render(){
   '<div class="grid"><div class="panel"><h2>Startprüfung</h2>'+readyRows(d)+'</div><div class="panel"><h2>Aktives Profil</h2>'+row('Auflösung',d.resolution)+row('DLSS',d.dlss)+row('Frame Generation',d.framegen)+row('Spielerprofil',d.profile)+'<div class="actions"><button data-page="graphics">Grafik anpassen</button><button data-page="mfg">MFG konfigurieren</button></div></div></div>';
  }else if(state.page==='setup'){
   body='<div class="panel"><h2>Runtime-Status</h2>'+readyRows(d)+'<div class="actions">'+btn('recommend','Empfohlene Einstellungen','settings')+'</div></div>'+pathCard('Spielordner',d.game,'game','Wähle deine eigene Kopie des Titels.')+pathCard('NVIDIA Streamline SDK',d.streamline,'streamline','Für DLSS und DLSS Frame Generation benötigt.')+pathCard('Shader- und Pipeline-Cache',d.cache,'cache','Standardpfad oder ein Laufwerk mit ausreichend Platz.')+'<div class="panel"><h2>NightFox-Engine</h2><div class="path">'+esc(d.enginePath)+'</div><p>Die Engine wird zusammen mit dem Launcher gebaut. Nur NightFox ist verfügbar.</p></div>';
- }else if(state.page==='graphics'){body=(!d.streamline?'<div class="callout warning">Für DLSS bitte zunächst Streamline unter Einrichtung auswählen.</div>':'')+optPanel(0,'Darstellung & Upscaling');}
+ }else if(state.page==='graphics'){
+  body='<div class="panel"><h2>Anzeige & Auflösung</h2><p>Ausgabemodus und Auflösung für NightFox einstellen.</p>'+opts(0).filter(o=>o.key!=='dlss').map(option).join('')+'</div>';
+ }else if(state.page==='upscaling'){
+  body='<div class="panel"><h2>DLSS & Upscaling</h2><p>Konfiguriere NVIDIA DLSS entsprechend deiner Grafikkarte. Verfügbare Optionen werden von der Engine-Steuerung vorgegeben.</p>'+
+    '<div class="metrics">'+metric('Grafikkarte',d.gpu||'Nicht ermittelt')+metric('Streamline',d.streamline?'Gefunden':'Nicht eingerichtet',d.streamline?'good':'warn')+metric('Aktives DLSS-Profil',d.dlss||'Aus')+'</div>'+
+    (!d.streamline?'<div class="callout warning">Für DLSS wird das Streamline SDK benötigt.</div><div class="actions"><button data-page="setup">Streamline einrichten</button></div>':'')+
+    opts(0).filter(o=>o.key==='dlss').map(option).join('')+
+    '<div class="actions"><button data-page="mfg">Frame Generation konfigurieren</button></div></div>';
+ }
  else if(state.page==='mfg'){
   const legacy=d.legacyRtx,active=d.mfgEnabled;
   const eligible=legacy||d.nativeDlssFg===true;
@@ -173,6 +204,7 @@ function render(){
     row('HAGS',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn')+
     row('SDK-Plugins',!d.streamline||d.dlssOff?'Nicht geprüft':d.mfgMissing||'Vorhanden',d.streamline&&!d.dlssOff&&!d.mfgMissing?'good':'')+
     (legacy&&pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':d.framegenProblem?'<div class="callout warning">'+esc(d.framegenProblem)+'</div>':'')+
+    ((!d.streamline||d.dlssOff)&&eligible?'<div class="actions"><button data-page="setup">SDK einrichten</button><button data-page="upscaling">DLSS einstellen</button></div>':'')+
     (d.diagnosticBusy?'<div class="operation" role="status"><span class="activity-dot"></span>'+esc(d.diagnosticStage||'Diagnose läuft ...')+'</div>':'')+'<div class="actions">'+(legacy?btn('install-mfg','Installieren / prüfen','download',false,!active||!d.engine||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.hags===0||d.busy):'')+'<button data-page="diagnostics">Protokolle</button></div></div></div>'+
     (d.probe?'<div class="panel"><div class="mfg-head"><div><h2>Letzter GPU-Test</h2><p>Ergebnis der synthetischen Testszene für dieses Profil.</p></div><span class="mfg-state '+(verified?'good':'warn')+'">'+esc(d.testState)+'</span></div><div class="metrics probe-metrics">'+metric('Angefordert',d.probe.requested+'×')+metric('Akzeptiert',d.probe.accepted+'×')+metric('Passende Presents',d.probe.matched+' / min. 30')+metric('Streamline-Status',d.probe.status)+'</div><p class="smallnote">Die Werte stammen aus dem strikten Engine-Test. Sie sind keine gemessenen Ingame-FPS.</p><div class="actions"><button data-log-link="test">Testprotokoll öffnen</button></div></div>':'')+
     '<div class="panel"><h2>Hinweise</h2><p>Ein ausgewählter Multiplikator ist keine FPS-Messung. Ein bestandener Test gilt nur für die Testszene und das aktuelle Profil.</p>'+
@@ -187,13 +219,21 @@ function render(){
   '<div class="panel"><div class="pathrow"><div><h2>Letzte Protokolle</h2><p class="smallnote">Bei laufender Diagnose automatisch aktualisiert.</p></div>'+btn('copy-log','Auszug kopieren','')+'</div><div class="logtabs" role="group" aria-label="Protokoll auswählen">'+logChoices.map(([key,label])=>'<button data-log="'+key+'" class="'+(key===selected[0]?'selected':'')+'" aria-pressed="'+(key===selected[0])+'">'+esc(label)+'</button>').join('')+'</div><pre id="log-view" class="log" tabindex="0" aria-label="'+esc(selected[1])+'">'+esc(selected[2]||'Noch kein Protokoll vorhanden.')+'</pre></div>';
  }
 
- if(!same||state.lastBody!==body){root.innerHTML=body;state.lastBody=body;restoreRenderState(root,state,scope);}
+ if(group)body=graphicsTabsMarkup(body);
+ if(!same||state.lastBody!==body){root.innerHTML=body;state.lastBody=body;restoreRenderState(root,state,scope);if(group)revealGraphicsTab();}
  state.renderedPage=state.page;pageScroller().scrollTop=scroll;
  if(state.page==='diagnostics'&&$('log-view'))$('log-view').scrollTop=state.logScroll[state.logTab]||0;
  setBusy();
 }
 for(const el of document.querySelectorAll('#nav button')){const key=el.dataset.page;const text=el.textContent;el.setAttribute('aria-label',text);el.title=text;el.innerHTML=nebulaIcon(pages[key][2])+'<span class="navtext">'+esc(text)+'</span>';}
-document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.cleanerSelect){cleanerSelect(el.dataset.cleanerSelect);return;}if(el.dataset.discardExtra){discardExtra();return;}if(el.dataset.logLink){openLog(el.dataset.logLink);return;}if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){openLog(el.dataset.log);return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;if(action==='cleaner-delete'){const scan=state.data?.cleaner?.scan,selection=cleanerSelection();if(!cleanerExpired(scan)&&selection.items.length)send(action,scan.scanId,JSON.stringify(selection.items.map(x=>x.id)));return;}send(action,action==='copy-log'?state.logTab:'',action==='save-extra'?$('extra')?.value||'':'');}});
+document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.cleanerSelect){cleanerSelect(el.dataset.cleanerSelect);return;}if(el.dataset.discardExtra){discardExtra();return;}if(el.dataset.logLink){openLog(el.dataset.logLink);return;}if(el.dataset.graphicsTab){selectGraphicsTab(el.dataset.graphicsTab);return;}if(el.dataset.page){if(el.dataset.graphicsRoot==='1')openGraphics();else nav(el.dataset.page);return;}if(el.dataset.log){openLog(el.dataset.log);return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;if(action==='cleaner-delete'){const scan=state.data?.cleaner?.scan,selection=cleanerSelection();if(!cleanerExpired(scan)&&selection.items.length)send(action,scan.scanId,JSON.stringify(selection.items.map(x=>x.id)));return;}send(action,action==='copy-log'?state.logTab:'',action==='save-extra'?$('extra')?.value||'':'');}});
+document.addEventListener('keydown',e=>{
+ const tab=e.target.closest('button[data-graphics-tab]');
+ if(!tab||!isGraphics(tab.dataset.graphicsTab))return;
+ const i=graphicsTabs.indexOf(tab.dataset.graphicsTab),last=graphicsTabs.length-1;
+ const next=e.key==='ArrowRight'?(i+1)%graphicsTabs.length:e.key==='ArrowLeft'?(i+last)%graphicsTabs.length:e.key==='Home'?0:e.key==='End'?last:-1;
+ if(next>=0){e.preventDefault();selectGraphicsTab(graphicsTabs[next]);}
+});
 document.addEventListener('input',e=>{if(e.target.id==='extra'){state.draftExtra=e.target.value;setBusy();}});
 document.addEventListener('change',e=>{const input=e.target.closest('input[data-cleaner-id]');if(input){cleanerSelect('item',input.dataset.cleanerId,input.checked);return;}const el=e.target.closest('select[data-option]');if(el)send('option',el.dataset.option,el.value);});
 if(bridge){bridge.addEventListener('message',e=>{try{const message=typeof e.data==='string'?JSON.parse(e.data):e.data;if(message.type==='state'){state.pending=false;state.data=message.data;syncCleaner();if(state.draftExtra===state.data.extra&&!state.data.settingsError)state.draftExtra=null;render();if(!state.paintAcknowledged){state.paintAcknowledged=true;let notified=false;const painted=()=>{if(notified)return;notified=true;bridge.postMessage(JSON.stringify({action:'ui-painted',key:'',value:''}));};if(typeof window.requestAnimationFrame==='function'){window.requestAnimationFrame(()=>window.requestAnimationFrame(painted));setTimeout(painted,500);}else painted();}}else if(message.type==='error'){state.pending=false;$('toast').textContent=message.message;$('toast').hidden=false;render();setTimeout(()=>$('toast').hidden=true,7000);}}catch(error){$('status').textContent='Oberflächenfehler: '+String(error);}});bridge.postMessage(JSON.stringify({action:'ready',key:'',value:''}));}
