@@ -29,7 +29,12 @@ const ALLOWED_NAMES: &[&str] = &[
 ];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
-const EXCEPTIONS: &[(&str, &str)] = &[(
+const EXCEPTIONS: &[(&str, &str)] = &[
+    ("branding/icon.png", "original NightFox launcher icon from the existing VIP branch; no game data"),
+    ("branding/startup.png", "original 160-pixel NightFox mark from the existing VIP branch; no game data"),
+    ("branding/nightfox.png", "original NightFox logo from the existing VIP branch; no game data"),
+    ("branding/favicon.ico", "original NightFox Windows icon from the existing VIP branch; no game data"),
+    (
     "crates/victory-formats/src/bcpack-tables.bin",
     "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
 )];
@@ -151,7 +156,9 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let allowed = ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
-            .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
+            .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e))
+        || (path.starts_with("launcher/manager/") && ext.as_deref().is_some_and(|e| matches!(e, "ts" | "tsx" | "css" | "html")))
+        || matches!(path, "launcher/manager/src/assets/nightfox-coast.svg" | "launcher/manager/src/assets/coast-palms.svg");
     if !allowed {
         problems.push("file type not on the allowlist".to_owned());
     }

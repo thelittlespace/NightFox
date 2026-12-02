@@ -125,7 +125,25 @@ pub fn run(
     // only if it offers one of them does the title render through its
     // FidelityFX path, which DLSS takes over (`native_1440p::prepare_upscaler`).
     let asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+    if execute {
+        // After the previous process has exited but before any device or Streamline.
+        let loaded = crate::mfg::load_if_requested(&asked, false);
+        if crate::mfg::enabled("VICTORY_MFG_WINMM_PROXY") {
+            anyhow::ensure!(loaded?, "WinMM proxy was requested but its MFG prerequisites were not met");
+        } else if crate::mfg::enabled("VICTORY_MFG_UNLOCKER") && asked.dlss && asked.framegen && !asked.fsr_framegen {
+            anyhow::ensure!(loaded?, "MFG Unlocker was requested but its prerequisites were not met");
+        } else if let Err(why) = loaded {
+            eprintln!("MFG Unlocker unavailable: {why:#}. Continuing with native graphics support only.");
+        }
+        crate::load_mods();
+    }
     let available = victory_hle::streamline::init(&asked);
+    // An explicitly requested MFG run must not silently become a plain
+    // renderer. Capability approval is still not proof of actual presents.
+    if execute && crate::mfg::enabled("VICTORY_MFG_UNLOCKER") && asked.dlss && asked.framegen && !asked.fsr_framegen {
+        anyhow::ensure!(available.dlss && available.framegen,
+            "MFG was requested but Streamline rejected DLSS or DLSS Frame Generation. Check the preceding feature/driver/HAGS messages, run the launcher GPU test, or disable MFG. The Game FG compatibility toggle only affects the game-facing GPU identity.");
+    }
     // `VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's
     // scale with its own FidelityFX upscaling (no Streamline): DLSS's
     // comparison, and on Series X what that path alone looks like.

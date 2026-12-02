@@ -1,0 +1,40 @@
+<!-- Adapted from the owner's VIP-Manager ui/assets/nebula-coast.svg, revision 94d551915ed113dd8a8998035da0a61d1567be3b. GPL-3.0-or-later; original silhouette geometry retained. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" fill="none">
+ <defs>
+  <radialGradient id="nebula" cx=".72" cy=".13" r=".72"><stop stop-color="#7953c9" stop-opacity=".58"/><stop offset=".46" stop-color="#563a8a" stop-opacity=".33"/><stop offset="1" stop-color="#101024" stop-opacity="0"/></radialGradient>
+  <radialGradient id="blue" cx=".94" cy=".55" r=".54"><stop stop-color="#4485b4" stop-opacity=".36"/><stop offset="1" stop-color="#122142" stop-opacity="0"/></radialGradient>
+  <linearGradient id="foxglow" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#77dfec" stop-opacity=".65"/><stop offset=".48" stop-color="#bd9aff" stop-opacity=".92"/><stop offset="1" stop-color="#ef91d1" stop-opacity=".5"/></linearGradient>
+  <radialGradient id="foxfade" cx=".55" cy=".43" r=".61"><stop stop-color="#d2a3ff"/><stop offset=".72" stop-color="#cba0f4" stop-opacity=".56"/><stop offset="1" stop-color="#b392e0" stop-opacity="0"/></radialGradient>
+  <filter id="softfox" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="3"/></filter>
+  <linearGradient id="sky" x2="0" y2="1000" gradientUnits="userSpaceOnUse"><stop stop-color="#14152e"/><stop offset=".4" stop-color="#28234e"/><stop offset=".64" stop-color="#64386e"/><stop offset=".79" stop-color="#bc688e"/><stop offset="1" stop-color="#203550"/></linearGradient>
+  <linearGradient id="sun" x2="0" y1="380" y2="730" gradientUnits="userSpaceOnUse"><stop stop-color="#f9c4a8" stop-opacity=".82"/><stop offset=".43" stop-color="#f0a2ce" stop-opacity=".55"/><stop offset="1" stop-color="#a764cb" stop-opacity=".08"/></linearGradient>
+  <linearGradient id="water" x2="0" y1="760" y2="1000" gradientUnits="userSpaceOnUse"><stop stop-color="#4e9cac" stop-opacity=".25"/><stop offset="1" stop-color="#0d172d"/></linearGradient>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1600v1000H0z"/>
+ <path fill="url(#nebula)" d="M0 0h1600v790H0z"/>
+ <path fill="url(#blue)" d="M0 0h1600v850H0z"/>
+ <g fill="#d9c9f9">
+  <circle cx="356" cy="142" r="1.5" opacity=".58"/><circle cx="692" cy="88" r="1" opacity=".4"/>
+  <circle cx="927" cy="196" r="1.8" opacity=".48"/><circle cx="1442" cy="99" r="1.4" opacity=".56"/>
+  <circle cx="1326" cy="213" r="1.1" opacity=".48"/><circle cx="1067" cy="66" r="1" opacity=".66"/>
+  <circle cx="530" cy="217" r="1" opacity=".32"/><circle cx="847" cy="302" r="1" opacity=".35"/>
+  <path d="M1377 158v12m-6-6h12M798 140v8m-4-4h8" stroke="#d7ccff" stroke-width="1" opacity=".52"/>
+ </g>
+ <!-- An original, low-contrast fox-and-crescent spirit in the sky. Not a second logo. -->
+ <g transform="translate(1010 100) scale(1.02)" opacity=".34">
+  <path d="M42 279C-31 185 5 66 91 23c-52 60-47 146 16 195 54 41 130 40 186-6-56 89-182 114-251 67Z" fill="url(#foxfade)" opacity=".19"/>
+  <path d="M67 154 88 61 131 103Q167 85 200 103L245 47 243 145Q261 177 222 201L169 241 106 207Q77 189 67 154Z" fill="url(#foxfade)" opacity=".16" filter="url(#softfox)"/>
+  <g stroke="url(#foxglow)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+   <path d="M62 149 88 61 132 108Q164 93 198 108L245 47 243 142Q252 167 231 186L170 235 108 202Q79 181 62 149Z" stroke-width="2.1" opacity=".75"/>
+   <path d="m88 74 9 57 29-20m108-47-21 56-13-10M104 158q19 1 36 16l-20-4M224 153q-17 1-36 17l19-4M147 205l23 13 22-13" stroke-width="1.55" opacity=".75"/>
+   <path d="M48 279C-28 189 6 69 91 23M105 218c55 42 129 40 186-6" stroke-width="1.2" opacity=".36"/>
+  </g>
+ </g>
+ <circle cx="1180" cy="600" r="210" fill="url(#sun)"/><g stroke="#40274f" stroke-opacity=".15" stroke-width="4"><path d="M978 655h404M994 690h372M1012 725h337"/></g>
+ <path stroke="#f6bdc4" stroke-opacity=".15" stroke-width="2" d="M0 760h1600M650 811h750M790 842h500M910 878h340"/>
+ <path fill="#181c35" fill-opacity=".8" d="M580 762v-62h38v-34h20v96h27V619h55v143h30v-87h20v-16h40v103h30V578h15v-25h16v25h23v184h20v-69h44v69h35V635h65v127h27v-54h21v-24h32v78h35v-101h36v101h46v-52h42v52h255v238H0V762z"/>
+ <path fill="url(#water)" d="M0 766h1600v234H0z"/>
+
+ <g stroke="#7cdeeb" stroke-opacity=".15"><path d="M0 940c260-70 460-10 685-56s510-38 915 18"/><path d="M0 955c300-58 455 8 740-46s510-33 860 20"/></g>
+ <g stroke-linecap="round" stroke="#ef91d1" opacity=".18"><path d="M1072 801h211m-178 25h155m-215 32h286m-245 28h196" stroke-width="2"/></g>
+</svg>

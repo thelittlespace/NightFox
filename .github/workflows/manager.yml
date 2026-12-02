@@ -1,0 +1,85 @@
+name: NightFox Manager
+on:
+  pull_request:
+    paths:
+      - 'launcher/manager/**'
+      - 'scripts/build-manager.ps1'
+      - 'scripts/build-launcher.ps1'
+      - 'scripts/build-legacy-launcher.ps1'
+      - 'scripts/launcher-output.ps1'
+      - 'scripts/package-transaction.ps1'
+      - 'scripts/test-launcher-output.ps1'
+      - 'scripts/test-package-transaction.ps1'
+      - 'branding/**'
+      - 'apps/victory/**'
+      - 'crates/victory-gpu/src/streamline.rs'
+      - 'scripts/get-mfg-unlocker.ps1'
+      - 'scripts/test-mfg-installer.ps1'
+      - '.github/workflows/manager.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  manager:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: launcher/manager
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: launcher/manager/package-lock.json
+      - run: rustup toolchain install
+      - run: npm ci
+      - run: npm run build
+      - name: Frontend logic tests
+        run: npm test
+      - name: Run real browser UI smoke tests with mocked IPC
+        run: node --experimental-strip-types tests/browser-smoke.ts
+      - name: Resolve matching Tauri Rust dependencies
+        run: cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform x86_64-pc-windows-msvc | Out-Null
+      - name: Offline packaging and installer regression tests
+        shell: powershell
+        run: |
+          ..\..\scripts\test-package-transaction.ps1
+          ..\..\scripts\test-launcher-output.ps1
+          ..\..\scripts\test-mfg-installer.ps1
+      - name: Build full NightFox package with the standard script
+        shell: powershell
+        run: ..\..\scripts\build-launcher.ps1 -Package
+      - name: Verify packaged engine commands (no GPU or game)
+        shell: powershell
+        run: |
+          $engine = (Resolve-Path ..\..\target\nightfox-windows-x64\nightfox-engine.exe).Path
+          $help = & $engine --help
+          if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch "get-mfg") { throw "Missing get-mfg command" }
+          $help = & $engine upscaler-check --help
+          if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch "--require-mfg") { throw "Missing strict GPU probe" }
+          if (!(Test-Path ..\..\target\nightfox-windows-x64.zip)) { throw "Missing package ZIP" }
+      - name: Verify the launcher-only update keeps the engine and ZIP
+        shell: powershell
+        run: |
+          $engine = "..\..\target\nightfox-windows-x64\nightfox-engine.exe"
+          $zip = "..\..\target\nightfox-windows-x64.zip"
+          $beforeEngine = (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash
+          $beforeZip = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          ..\..\scripts\build-launcher.ps1 -UpdateLauncher
+          if ((Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash -ne $beforeEngine) { throw "Engine changed in launcher-only update" }
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $beforeZip) { throw "ZIP changed in launcher-only update" }
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: NightFox-Manager-Cargo-lock
+          path: launcher/manager/src-tauri/Cargo.lock
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightFox-Manager-preview
+          path: target/nightfox-windows-x64.zip
+          if-no-files-found: error

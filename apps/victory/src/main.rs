@@ -7,6 +7,8 @@
 mod agility;
 mod census;
 mod inspect;
+#[cfg(windows)]
+mod mfg;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
 mod run;
@@ -160,6 +162,9 @@ enum Command {
     /// this program: Windows 10 needs it (see agility.rs).
     #[cfg(windows)]
     GetD3d12,
+    /// Download and verify the optional third-party MFG Unlocker (RTX 20/30).
+    #[cfg(windows)]
+    GetMfg,
     /// Check NVIDIA Streamline, DLSS and DLSS Frame Generation on this PC
     /// without the title (`VICTORY_STREAMLINE_DIR`, `VICTORY_DLSS_MODE`,
     /// `VICTORY_DLSS_PRESET`): what loads and what this GPU supports; with
@@ -177,6 +182,10 @@ enum Command {
         /// Present for three seconds with frame generation (with --device).
         #[arg(long)]
         present: bool,
+        /// Require MFG Unlocker and the requested 2x-6x multiplier to pass a real GPU present test.
+        /// Implies --device --present; returns a nonzero exit code if not verified.
+        #[arg(long)]
+        require_mfg: bool,
     },
 }
 
@@ -253,7 +262,6 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
-            load_mods();
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]
@@ -262,13 +270,36 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::GetD3d12 => agility::get_d3d12(),
         #[cfg(windows)]
-        Command::UpscalerCheck { output, device, present } => {
+        Command::GetMfg => mfg::get_mfg().map(|_| ()),
+        #[cfg(windows)]
+        Command::UpscalerCheck { output, device, present, require_mfg } => {
             let size = output
                 .split_once(['x', 'X'])
                 .and_then(|(w, h)| Some([w.trim().parse().ok()?, h.trim().parse().ok()?]))
                 .ok_or_else(|| anyhow::anyhow!("--output {output}: not <width>x<height>"))?;
-            for line in victory_hle::streamline::check(size, device || present, present) {
-                println!("{line}");
+            anyhow::ensure!(size[0] > 0 && size[1] > 0, "--output dimensions must be positive");
+            let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+            asked.dlss = true;
+            asked.framegen = !asked.present_hook;
+            if require_mfg {
+                victory_hle::streamline::requested_multiplier().map_err(anyhow::Error::msg)?;
+            }
+            let loaded = mfg::load_if_requested(&asked, true);
+            if require_mfg {
+                anyhow::ensure!(loaded?, "--require-mfg needs VICTORY_MFG_UNLOCKER=1, with neither FSR nor VICTORY_STREAMLINE_PRESENT enabled");
+                let (lines, result) = victory_hle::streamline::check_mfg(size);
+                for line in lines {
+                    println!("{line}");
+                }
+                result.map_err(anyhow::Error::msg)?;
+                println!("MFG smoke test passed at the requested multiplier.");
+            } else {
+                if let Err(why) = loaded {
+                    eprintln!("MFG Unlocker unavailable: {why:#}. Probing native support only.");
+                }
+                for line in victory_hle::streamline::check(size, device || present, present) {
+                    println!("{line}");
+                }
             }
             Ok(())
         }
@@ -348,6 +379,10 @@ fn load_mods() {
         .collect();
     dlls.sort();
     for dll in dlls {
+        if mfg::enabled("VICTORY_MFG_UNLOCKER") && mfg::duplicate_name(&dll) {
+            eprintln!("Skipping duplicate MFG DLL in the generic mods folder: {}", dll.display());
+            continue;
+        }
         let wide: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: `wide` is a NUL-terminated path that outlives the call.
         if unsafe { LoadLibraryW(wide.as_ptr()) }.is_null() {
@@ -358,5 +393,3 @@ fn load_mods() {
     }
 }
 
-#[cfg(not(windows))]
-fn load_mods() {}

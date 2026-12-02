@@ -1,4 +1,29 @@
-# foxhound
+# NightFox
+
+## NightFox Manager — Nebula Vice (development branch)
+
+The new desktop manager uses Tauri, Rust, React and the original NightFox/VIP Nebula Coast design.
+Build and start it using the original NightFox workflow. Install Node.js 22+ in addition to the existing Rust/MSVC tools and ensure WebView2 Evergreen Runtime is installed.
+
+```powershell
+git fetch origin
+git switch feature/nightfox-tauri-manager
+git pull --ff-only
+.\scripts\build-launcher.ps1 -Package
+.\target\nightfox-windows-x64\NightFox.exe
+```
+
+For launcher-only updates after an initial package build:
+
+```powershell
+.\scripts\build-launcher.ps1 -UpdateLauncher
+.\target\nightfox-windows-x64\NightFox.exe
+```
+
+The original engine is packaged as nightfox-engine.exe. Updates keep the existing engine and ZIP.
+See [manager build and compatibility notes](launcher/manager/README.md). The Tauri manager is still a migration preview; the upstream Foxhound documentation below describes the legacy launcher, available with `-NativeOnly`.
+
+## Upstream Foxhound documentation
 
 A fork of an open-source compatibility layer (see *Credits*) that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
@@ -75,7 +100,7 @@ You need about 30 minutes and 10 GB of free disk space.
    ```powershell
    git clone https://github.com/readmet3xt-lab/foxhound
    cd foxhound
-   .\scripts\build-launcher.ps1 -Package
+   .\scripts\build-launcher.ps1 -NativeOnly -Package
    ```
 
    If PowerShell answers that running scripts is disabled, allow your own scripts once with
@@ -361,7 +386,7 @@ fast cores and a large cache matters more than the GPU. Reports from the first p
 **Does the game save?** Yes. Saves are in `%LOCALAPPDATA%\victory\data` and are kept between builds.
 
 **Is this safe to run?** The release's two programs are built from this source by `scripts\build-launcher.ps1
--Package`; the release notes give their SHA-256, and you can build them yourself and compare what they do. They
+-NativeOnly -Package`; the release notes give their SHA-256, and you can build them yourself and compare what they do. They
 are not signed, so Windows SmartScreen warns once. Neither goes online. They read your copy of the title and
 write caches, logs and saves under `%LOCALAPPDATA%\victory` and settings and logs under
 `%LOCALAPPDATA%\foxhound`; the launcher also makes one desktop shortcut. Nothing else.

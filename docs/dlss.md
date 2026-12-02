@@ -301,3 +301,7 @@ Before it, once: `victory upscaler-check --present` (below, line 1).
 
 Credits: the FidelityFX description layouts and the image patch of the
 FidelityFX path are DexNom's (DexNom/VIctory, GPL-3.0-or-later).
+
+## Optional MFG in the Tauri NightFox manager
+
+The previous MFG branch's engine integration and pinned v1.7.2 installer have been restored, with the original strict upscaler-check --require-mfg command and managed WinMM engine adoption. Use Settings > DLSS & Frame Generation: select the full Streamline SDK, explicitly enable the RTX 20/30 2x profile, Verify / Install, choose Direct or Managed WinMM, and run Strict GPU test. On WinMM, optional Game FG compatibility is off by default; enabling it changes the game-facing GPU description, not the hardware. The runtime is isolated from the game/system directories; a private Follow game JSON is used. Native RTX 40 uses 2x; RTX 50 and opted-in legacy profiles can request 2–6x, subject to runtime limits. Higher multipliers are experimental. A strict pass requires at least 30 matching present samples, matching requested/accepted multipliers, status zero, and clean shutdown. Use System / Diagnostics for the logs. Older packages need a full -Package rebuild. No physical GPU validation is implied by passing CI.
