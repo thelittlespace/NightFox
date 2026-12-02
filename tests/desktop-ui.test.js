@@ -8,7 +8,7 @@ const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 test('only NightFox runtime, all seven routes and embedded resources',()=>{
  const html=read('launcher/ui/index.html'),js=read('launcher/ui/app.js'),host=read('launcher/ModernLauncher.cs'),build=read('scripts/build-launcher.ps1');
  const routes=[...html.matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]).filter(x=>x!=='home');
- assert.deepEqual(routes,['setup','graphics','mfg','performance','system','diagnostics']);
+ assert.deepEqual(routes,['setup','graphics','mfg','performance','system','storage','diagnostics']);
  assert.ok(!html.includes('VIP-Manager')&&!html.includes('Bibliothek'));
  for(const name of ['index.html','nebula.css','nightfox.css','icons.js','render-state.js','app.js']){
   assert.ok(host.includes('NightFox.Web.'+name));
@@ -45,12 +45,12 @@ test('bridge requires explicit UI actions and an exact MFG test identity',()=>{
 test('all seven pages render with a synthetic NightFox profile and escape log text',()=>{
  const elements=new Map();
  function el(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',className:'',hidden:false,disabled:false,scrollTop:0,dataset:{},classList:{toggle(){}},querySelectorAll(){return[]},contains(){return false},setAttribute(){},removeAttribute(){}});return elements.get(id);}
- const routes=['home','setup','graphics','mfg','performance','system','diagnostics'];
+ const routes=['home','setup','graphics','mfg','performance','system','storage','diagnostics'];
  const navs=routes.map(page=>({...el('nav-'+page),dataset:{page},textContent:page}));
  let received,posted=[];
  const document={getElementById:el,querySelectorAll:q=>q==='#nav button'?navs:[],querySelector:()=>el('refresh'),documentElement:{dataset:{}},addEventListener(){},activeElement:null};
  const window={chrome:{webview:{addEventListener:(name,fn)=>received=fn,postMessage:msg=>posted.push(JSON.parse(msg))}}};
- const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send,discardExtra,openLog};';
+ const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send,discardExtra,openLog,cleanerSelect,cleanerSelection};';
  const ui=new Function('document','window','setTimeout',code)(document,window,()=>0);
  const option=(key,section,values,selected)=>({key,label:key,section,values,selected,names:values,live:false,hint:'test',enabled:true});
  const fixture={version:'test',engine:true,enginePath:'nightfox-engine.exe',gpu:'RTX 2070',vram:8,legacyRtx:true,game:'D:/game',gameReady:true,streamline:'D:/streamline',cache:'D:/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Ready',extra:'',busy:false,diagnosticBusy:false,logDir:'D:/logs',installLog:'OK',testLog:'not run',gameLog:'<script>test</script>',options:[option('framegen',1,['0','1','3','4','5','6'],'6'),option('dlss',0,['off','balanced'],'balanced'),option('fps',2,['title','60'],'title'),option('profile',3,['1','2'],'1')]};
@@ -68,6 +68,14 @@ test('all seven pages render with a synthetic NightFox profile and escape log te
  ui.openLog('test');assert.ok(ui.state.page==='diagnostics'&&ui.state.logTab==='test');assert.ok(el('page').innerHTML.includes('not run'));
  received({data:JSON.stringify({type:'state',data:{...fixture,framegenProblem:'Missing SDK'}})});
  ui.nav('home');const before=posted.length;ui.send('play');assert.ok(ui.state.page==='mfg'&&posted.length===before);
+ const scan={complete:true,scanId:'fixture-scan',scannedAt:new Date(Date.now()-1000).toISOString(),expiresAt:new Date(Date.now()+300000).toISOString(),items:[{id:'one',path:'D:/logs/old.log',category:'logs',bytes:4096,modified:'2026-01-01',reason:'old'},{id:'two',path:'D:/mfg/old.part',category:'downloads',bytes:8192,modified:'2026-01-01',reason:'old'}]};
+ received({data:JSON.stringify({type:'state',data:{...fixture,cleaner:{scan}}})});
+ ui.nav('storage');assert.ok(el('page').innerHTML.includes('data-cleaner-id="one"'));assert.ok(ui.cleanerSelection().items.length===0);
+ ui.cleanerSelect('all');assert.ok(ui.cleanerSelection().bytes===12288);
+ ui.cleanerSelect('none');assert.ok(ui.cleanerSelection().items.length===0);
+ ui.cleanerSelect('item','two',true);assert.ok(ui.cleanerSelection().bytes===8192);
+ received({data:JSON.stringify({type:'state',data:{...fixture,cleaner:{scan:{...scan,scanId:'new'}}}})});
+ assert.ok(ui.cleanerSelection().items.length===0);
 });
 
 test('page scroller is bounded and navigation restores scroll position',()=>{
@@ -137,4 +145,18 @@ test('preparation cancellation and strict probe evidence are bounded and honest'
  assert.ok(launcher.includes('class MfgProbeReport'));
  assert.ok(host.includes('tested == 0 && report != null && report.Evidence && identity == TestIdentity(env)'));
  assert.ok(js.includes("metric('Akzeptiert',d.probe.accepted+'×')"));
+});
+
+test('storage cleaner uses only native scan IDs, scoped file handles and idle guard',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),cleaner=read('launcher/StorageCleaner.cs'),js=read('launcher/ui/app.js');
+ assert.ok(host.includes('StorageCleaner.EngineRunning()'));
+ assert.ok(host.includes('BeginCleaner(action == "cleaner-delete", key, selected)'));
+ assert.ok(host.includes('cleanerBusy || diagnosticBusy'));
+ assert.ok(launcher.includes('if (diagnosticBusy || cleanerBusy) return'));
+ assert.ok(!launcher.includes('old.Length - 7'));
+ assert.ok(cleaner.includes('fresh.digest != original.digest'));
+ assert.ok(cleaner.includes('fresh.parents != original.parents'));
+ assert.ok(cleaner.includes('SetFileInformationByHandle(handle, 4, ref yes, 1)'));
+ assert.ok(!cleaner.includes('File.Delete('));
+ assert.ok(js.includes('JSON.stringify(selection.items.map(x=>x.id))'));
 });

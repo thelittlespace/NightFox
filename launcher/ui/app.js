@@ -1,8 +1,8 @@
 'use strict';
 // A single local runtime. The native host is authoritative for all actions.
 const bridge=window.chrome?.webview;
-const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Grafik','Auflösung, Darstellung und DLSS.','system'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
-const state={page:'home',data:null,pending:false,paintAcknowledged:false,draftExtra:null,scrollByPage:Object.create(null),presentationByPage:Object.create(null),logScroll:Object.create(null),logTab:'game',renderedPage:''};
+const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Grafik','Auflösung, Darstellung und DLSS.','system'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],storage:['Speicher','Lokale Dateireste prüfen, auswählen und bereinigen.','storage'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
+const state={page:'home',data:null,pending:false,paintAcknowledged:false,draftExtra:null,scrollByPage:Object.create(null),presentationByPage:Object.create(null),logScroll:Object.create(null),logTab:'game',renderedPage:'',cleanerScanId:null,cleanerSelected:[],cleanerExpiredFlag:false};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));}
 function btn(action,label,icon='',primary=false,disabled=false){return '<button data-action="'+esc(action)+'" class="'+(primary?'primary':'quiet')+'" '+(disabled?'disabled':'')+'>'+(icon?nebulaIcon(icon):'')+esc(label)+'</button>';}
@@ -13,7 +13,7 @@ function send(action,key='',value=''){if(!bridge||state.pending)return;if((actio
 function extraDirty(){return state.draftExtra!==null&&state.draftExtra!==(state.data?.extra??'');}
 function discardExtra(){state.draftExtra=null;const editor=$('extra');if(editor)editor.value=state.data?.extra??'';render();}
 function openLog(key){if(!['game','install','test','ui'].includes(key))return;saveLogScroll();state.logTab=key;if(state.page!=='diagnostics')nav('diagnostics');else{state.scrollByPage[state.page]=pageScroller().scrollTop;state.renderedPage='';render();}}
-function setBusy(){const d=state.data,active=state.pending||d?.busy;document.querySelectorAll('#page button[data-action],#page button[data-mult],#page button[data-fg-choice],#page select,#page textarea').forEach(el=>{if(!Object.hasOwn(el.dataset,'baseDisabled'))el.dataset.baseDisabled=el.disabled?'1':'0';const allowed=d?.diagnosticBusy&&!state.pending&&['logs','proxy-logs','refresh','copy-log'].includes(el.dataset.action);el.disabled=el.dataset.baseDisabled==='1'||!!(active&&!allowed);});const refresh=document.querySelector('.topbar [data-action=refresh]');if(refresh)refresh.disabled=state.pending;const cancel=$('cancel-test');cancel.hidden=!d?.diagnosticBusy;cancel.disabled=state.pending;$('play').disabled=!d?.engine||!!active||extraDirty();$('play').title=extraDirty()?'Erweiterte Optionen zuerst speichern oder verwerfen':d?.framegenProblem?'Frame-Generation-Konfiguration prüfen':'';const dirty=$('draft-status');if(dirty){dirty.hidden=!extraDirty();dirty.textContent='Ungespeicherte Engine-Optionen. Vor dem Spielen speichern oder verwerfen.';}}
+function setBusy(){const d=state.data,active=state.pending||d?.busy;document.querySelectorAll('#page button[data-action],#page button[data-mult],#page button[data-fg-choice],#page button[data-cleaner-select],#page input[data-cleaner-id],#page select,#page textarea').forEach(el=>{if(!Object.hasOwn(el.dataset,'baseDisabled'))el.dataset.baseDisabled=el.disabled?'1':'0';const allowed=d?.diagnosticBusy&&!state.pending&&['logs','proxy-logs','refresh','copy-log'].includes(el.dataset.action);el.disabled=el.dataset.baseDisabled==='1'||!!(active&&!allowed);});const refresh=document.querySelector('.topbar [data-action=refresh]');if(refresh)refresh.disabled=state.pending;const cancel=$('cancel-test');cancel.hidden=!d?.diagnosticBusy;cancel.disabled=state.pending;$('play').disabled=!d?.engine||!!active||extraDirty();$('play').title=extraDirty()?'Erweiterte Optionen zuerst speichern oder verwerfen':d?.framegenProblem?'Frame-Generation-Konfiguration prüfen':'';const dirty=$('draft-status');if(dirty){dirty.hidden=!extraDirty();dirty.textContent='Ungespeicherte Engine-Optionen. Vor dem Spielen speichern oder verwerfen.';}}
 function row(label,value,cls=''){return '<div class="checkrow"><span>'+esc(label)+'</span><span class="checkstate '+cls+'">'+esc(value)+'</span></div>';}
 function metric(label,value,cls=''){return '<div class="metric"><small>'+esc(label)+'</small><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
 function pathCard(title,path,action,desc){return '<div class="panel"><div class="pathrow"><div><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p></div>'+btn(action,'Auswählen','setup')+'</div><div class="path">'+esc(path||'Nicht eingerichtet')+'</div></div>';}
@@ -40,6 +40,85 @@ function option(o){return '<div class="option"><div><label for="opt-'+esc(o.key)
 function opts(section){return state.data.options.filter(o=>o.section===section);}
 function optPanel(section,title){return '<div class="panel"><h2>'+esc(title)+'</h2>'+opts(section).map(option).join('')+'</div>';}
 function readyRows(d){return row('NightFox-Engine',d.engine?'Vorhanden':'Fehlt',d.engine?'good':'warn')+row('Spiel',d.gameReady?'Eingerichtet':'Nicht eingerichtet',d.gameReady?'good':'warn')+row('Streamline',d.streamline?'Gefunden':'Optional für DLSS',d.streamline?'good':'')+row('GPU-Scheduling (HAGS)',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn');}
+// VIP-Manager-inspired cleaner; only the native scan can provide candidates.
+// User selections are local IDs, never paths or file patterns.
+function storageBytes(value){
+ const n=Math.max(0,Number(value)||0);
+ if(n>=1073741824)return (n/1073741824).toFixed(2)+' GiB';
+ if(n>=1048576)return (n/1048576).toFixed(1)+' MiB';
+ if(n>=1024)return (n/1024).toFixed(1)+' KiB';
+ return n+' B';
+}
+function cleanerExpired(scan){
+ if(!scan)return true;
+ const start=Date.parse(scan.scannedAt),end=Date.parse(scan.expiresAt),now=Date.now();
+ return !Number.isFinite(start)||!Number.isFinite(end)||now<start||now>=end;
+}
+function cleanerItems(scan=state.data?.cleaner?.scan){
+ return scan?.complete===true&&Array.isArray(scan.items)?scan.items.filter(x=>['logs','downloads'].includes(x.category)&&typeof x.id==='string'&&Number.isSafeInteger(x.bytes)&&x.bytes>=0):[];
+}
+function syncCleaner(){
+ const scan=state.data?.cleaner?.scan;
+ if(state.cleanerScanId!==scan?.scanId){state.cleanerScanId=scan?.scanId;state.cleanerSelected=[];}
+ state.cleanerExpiredFlag=cleanerExpired(scan);
+}
+function cleanerSelection(){
+ const ids=new Set(state.cleanerSelected),items=cleanerItems().filter(x=>ids.has(x.id));
+ return {items,bytes:items.reduce((sum,x)=>sum+x.bytes,0)};
+}
+function cleanerSelect(action,id='',checked=false){
+ const d=state.data,scan=d?.cleaner?.scan;
+ if(action==='none'){state.cleanerSelected=[];render();return;}
+ if(state.pending||d?.busy||cleanerExpired(scan))return;
+ const items=cleanerItems(),ids=new Set(state.cleanerSelected);
+ if(action==='all')for(const x of items)ids.add(x.id);
+ else if(action==='logs'||action==='downloads'){
+  const group=items.filter(x=>x.category===action),all=group.every(x=>ids.has(x.id));
+  for(const x of group){if(all)ids.delete(x.id);else ids.add(x.id);}
+ }else if(action==='item'&&items.some(x=>x.id===id)){if(checked)ids.add(id);else ids.delete(id);}
+ state.cleanerSelected=items.filter(x=>ids.has(x.id)).map(x=>x.id);render();
+}
+function cleanerDate(value){const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('de-DE'):'Unbekannt';}
+function cleanerVolumes(volumes){
+ if(!Array.isArray(volumes)||!volumes.length)return '<p class="smallnote">Laufwerksdaten werden beim Scan ermittelt.</p>';
+ const labels=['Sitzungsprotokolle','Shader- und Pipeline-Cache (geschützt)','MFG-Installer'];
+ return '<div class="storage-volumes">'+volumes.map((v,i)=>{
+  const percent=v.known&&v.total>0?Math.max(0,Math.min(100,100*(v.total-v.available)/v.total)):0;
+  return '<div class="storage-volume"><div class="pathrow"><div><strong>'+esc(labels[i]||'Laufwerk')+'</strong><p class="smallnote">'+esc(v.drive||'')+' · '+esc(v.known?storageBytes(v.available)+' frei von '+storageBytes(v.total):'Nicht ermittelt')+'</p></div>'+(v.known?'<span class="storage-percent">'+percent.toFixed(0)+' %</span>':'')+'</div>'+
+   (v.known?'<div class="storage-track" role="progressbar" aria-label="Laufwerk belegt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+percent.toFixed(0)+'"><span style="width:'+percent.toFixed(2)+'%"></span></div>':'')+
+   '<div class="path">'+esc(v.path)+'</div></div>';
+ }).join('')+'</div>';
+}
+function cleanerPanel(d){
+ const c=d.cleaner||{},scan=c.scan,items=cleanerItems(scan),selected=cleanerSelection(),chosen=new Set(state.cleanerSelected);
+ const busy=state.pending||d.busy,expired=cleanerExpired(scan),locked=busy||expired,total=items.reduce((n,x)=>n+x.bytes,0);
+ const groups=[['logs','Alte Sitzungsprotokolle','Mindestens 30 Tage alt. Die acht jüngsten erkannten Sitzungslogs und aktuelle Diagnose-Logs bleiben geschützt.'],['downloads','MFG-Downloadreste','Nur bekannte, mindestens sieben Tage alte Teil-ZIPs des gepinnten MFG-Installers. Installierte DLLs und Lizenzen bleiben geschützt.']];
+ let result='';
+ if(c.result){const r=c.result,before=r.before?.[0],after=r.after?.[0];
+  const delta=before?.known&&after?.known?after.available-before.available:null;
+  result='<div class="panel"><h2 class="'+(r.ok?'good':'warn')+'">'+(r.ok?'Bereinigung abgeschlossen':'Bereinigung nicht vollständig')+'</h2><div class="metrics">'+metric('Entfernte Dateien',r.removedFiles)+metric('Logische Dateigröße',storageBytes(r.removedBytes))+
+   metric('Änderung freier Platz (Logs-Laufwerk)',delta===null?'Unbekannt':(delta>=0?'+':'−')+storageBytes(Math.abs(delta)))+'</div><p class="smallnote">Die Laufwerksdifferenz ist eine unabhängige Momentaufnahme; andere Prozesse können sie beeinflussen.</p>'+
+   (r.errors?.length?'<div class="callout warning">'+r.errors.map(esc).join(' · ')+'</div>':'')+
+   (r.removed?.length?'<details id="cleaner-result-files"><summary>Entfernte Dateien ('+r.removed.length+')</summary>'+r.removed.map(x=>'<div class="path">'+esc(x.path)+' · '+storageBytes(x.bytes)+'</div>').join('')+'</details>':'')+'</div>';
+ }
+ return '<div class="panel"><div class="mfg-head"><div><span class="eyebrow">NIGHTFOX / STORAGE CENTER</span><h2>Speicherbereinigung</h2><p>Geprüfte Dateiauswahl nach dem VIP-Manager-Prinzip. Keine automatische Löschung.</p></div>'+btn('cleaner-scan',scan?'Neu scannen':'Scan starten','storage',true,busy)+'</div>'+
+  '<div class="metrics">'+metric('Geprüfte Kandidaten',scan?storageBytes(total):'Noch nicht geprüft')+metric('Ausgewählt',selected.items.length+' Dateien')+metric('Ausgewählte Größe',storageBytes(selected.bytes))+'</div>'+
+  '<p class="smallnote">Der Scan löscht nichts. Nichts ist vorausgewählt. Shader, Pipelines, Spielstände, Profile, Backups, NVIDIA-SDK und verifizierte MFG-DLLs bleiben geschützt.</p>'+
+  (c.busy?'<div class="operation" role="status"><span class="activity-dot"></span>'+esc(c.stage)+'</div>':d.busy?'<div class="callout warning">Bereinigung während Spielstart, Sitzung oder GPU-Diagnose gesperrt.</div>':'')+
+  (c.error?'<div class="callout warning" role="alert">'+esc(c.error)+'</div>':'')+'</div>'+
+  result+'<div class="panel"><h2>Laufwerke & geschützter Cache</h2><p>Speicherplatz auf den jeweiligen Laufwerken. Das ist keine RAM- oder VRAM-Bereinigung.</p>'+cleanerVolumes(scan?.volumes||c.result?.after)+'</div>'+
+  (scan?'<div class="panel"><div class="pathrow"><div><h2>Geprüfte Dateien</h2><p class="smallnote">Scan: '+esc(cleanerDate(scan.scannedAt))+' · gültig bis '+esc(cleanerDate(scan.expiresAt))+'</p></div></div><p class="smallnote">'+esc(scan.notice||'')+'</p>'+
+   (expired?'<div class="callout warning">Scan abgelaufen. Bitte erneut scannen.</div>':'')+
+   (items.length?'<div class="actions"><button data-cleaner-select="all" '+(locked?'disabled':'')+'>Alle auswählen</button><button data-cleaner-select="none" '+(!selected.items.length||busy?'disabled':'')+'>Auswahl aufheben</button></div>':'<p class="smallnote">Keine sicher freigegebenen Dateireste gefunden.</p>')+
+   groups.map(([key,title,description])=>{
+    const rows=items.filter(x=>x.category===key),all=rows.length&&rows.every(x=>chosen.has(x.id));
+    return '<section class="storage-category"><div class="pathrow"><div><h2>'+esc(title)+'</h2><p class="smallnote">'+esc(description)+'</p><span class="smallnote">'+rows.length+' Dateien · '+storageBytes(rows.reduce((n,x)=>n+x.bytes,0))+'</span></div>'+
+     (rows.length?'<button data-cleaner-select="'+key+'" '+(locked?'disabled':'')+'>'+(all?'Abwählen':'Auswählen')+'</button>':'')+'</div>'+
+     (rows.length?'<div class="storage-files">'+rows.map(x=>'<label class="storage-file"><input type="checkbox" id="cleaner-'+esc(x.id)+'" data-cleaner-id="'+esc(x.id)+'" '+(chosen.has(x.id)?'checked':'')+' '+(locked?'disabled':'')+'><span><strong>'+esc(x.path.split(/[\\/]/).pop())+'</strong><small>'+esc(cleanerDate(x.modified))+' · '+esc(x.reason)+'</small><code>'+esc(x.path)+'</code></span><b>'+storageBytes(x.bytes)+'</b></label>').join('')+'</div>':'<p class="smallnote">Keine Kandidaten.</p>')+'</section>';
+   }).join('')+
+   (items.length?'<div class="storage-delete"><div><strong>'+selected.items.length+' Dateien · '+storageBytes(selected.bytes)+'</strong><p class="smallnote">Die gesamte Auswahl wird vor dem endgültigen Löschen erneut geprüft.</p></div>'+btn('cleaner-delete','Auswahl löschen …','',true,locked||!selected.items.length)+'</div>':'')+'</div>':'');
+}
+
 function render(){
  const d=state.data,root=$('page'),current=captureRenderState(root,state),same=state.renderedPage===state.page,scope=same?current:state.presentationByPage[state.page],scroll=same?pageScroller().scrollTop:(state.scrollByPage[state.page]||0);if(same)saveLogScroll();
  const [heading,sub]=pages[state.page];$('heading').textContent=heading;$('crumb').textContent=heading.toUpperCase();$('subtitle').textContent=sub;
@@ -95,7 +174,8 @@ function render(){
     (d.probe?'<div class="panel"><div class="mfg-head"><div><h2>Letzter GPU-Test</h2><p>Ergebnis der synthetischen Testszene für dieses Profil.</p></div><span class="mfg-state '+(verified?'good':'warn')+'">'+esc(d.testState)+'</span></div><div class="metrics probe-metrics">'+metric('Angefordert',d.probe.requested+'×')+metric('Akzeptiert',d.probe.accepted+'×')+metric('Passende Presents',d.probe.matched+' / min. 30')+metric('Streamline-Status',d.probe.status)+'</div><p class="smallnote">Die Werte stammen aus dem strikten Engine-Test. Sie sind keine gemessenen Ingame-FPS.</p><div class="actions"><button data-log-link="test">Testprotokoll öffnen</button></div></div>':'')+
     '<div class="panel"><h2>Hinweise</h2><p>Ein ausgewählter Multiplikator ist keine FPS-Messung. Ein bestandener Test gilt nur für die Testszene und das aktuelle Profil.</p>'+
     (legacy?'<p class="smallnote">WinMM ist der dokumentierte Proxy-Ladeweg; Direct bleibt als Alternative verfügbar. Im Spiel mit Backspace das Mod-Menü öffnen und „Follow game“ auswählen. Die Mod ist nicht von NVIDIA unterstützt.</p>':'<p class="smallnote">Die Legacy-Mod ist ausschließlich für erkannte GeForce RTX 20/30 vorgesehen.</p>')+'</div>';
- }else if(state.page==='performance'){body=optPanel(2,'Rendering & Speicher');}
+ }else if(state.page==='storage'){body=cleanerPanel(d);}
+ else if(state.page==='performance'){body=optPanel(2,'Rendering & Speicher')+'<div class="panel"><h2>Lokaler Speicher</h2><p>Alte Sitzungslogs und MFG-Downloadreste prüfen, ohne Shader oder VRAM zu verändern.</p><div class="actions"><button data-page="storage">Speicherbereinigung öffnen</button></div></div>';}
  else if(state.page==='system'){body=optPanel(3,'Spielerprofil & System')+'<div class="panel"><h2>Erweiterte Engine-Optionen</h2><p>Nur für erfahrene Nutzer. Änderungen gelten beim nächsten Start.</p><p id="draft-status" class="smallnote warn" hidden></p><textarea id="extra" aria-label="Engine-Optionen">'+esc(state.draftExtra??d.extra)+'</textarea><div class="actions">'+btn('save-extra','Optionen speichern','settings')+'<button data-discard-extra="1">Verwerfen</button>'+btn('controls','Steuerung','tools')+btn('shortcut','Desktop-Verknüpfung','plus')+'</div></div>';}
  else{
   const logChoices=[['game','Spielstart',d.gameLog],['install','MFG-Installation',d.installLog],['test','GPU-Test',d.testLog],['ui','Launcher',d.uiLog]];
@@ -110,8 +190,10 @@ function render(){
  setBusy();
 }
 for(const el of document.querySelectorAll('#nav button')){const key=el.dataset.page;const text=el.textContent;el.setAttribute('aria-label',text);el.title=text;el.innerHTML=nebulaIcon(pages[key][2])+'<span class="navtext">'+esc(text)+'</span>';}
-document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.discardExtra){discardExtra();return;}if(el.dataset.logLink){openLog(el.dataset.logLink);return;}if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){openLog(el.dataset.log);return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,action==='copy-log'?state.logTab:'',action==='save-extra'?$('extra')?.value||'':'');}});
+document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.cleanerSelect){cleanerSelect(el.dataset.cleanerSelect);return;}if(el.dataset.discardExtra){discardExtra();return;}if(el.dataset.logLink){openLog(el.dataset.logLink);return;}if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){openLog(el.dataset.log);return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;if(action==='cleaner-delete'){const scan=state.data?.cleaner?.scan,selection=cleanerSelection();if(!cleanerExpired(scan)&&selection.items.length)send(action,scan.scanId,JSON.stringify(selection.items.map(x=>x.id)));return;}send(action,action==='copy-log'?state.logTab:'',action==='save-extra'?$('extra')?.value||'':'');}});
 document.addEventListener('input',e=>{if(e.target.id==='extra'){state.draftExtra=e.target.value;setBusy();}});
-document.addEventListener('change',e=>{const el=e.target.closest('select[data-option]');if(el)send('option',el.dataset.option,el.value);});
-if(bridge){bridge.addEventListener('message',e=>{try{const message=typeof e.data==='string'?JSON.parse(e.data):e.data;if(message.type==='state'){state.pending=false;state.data=message.data;if(state.draftExtra===state.data.extra&&!state.data.settingsError)state.draftExtra=null;render();if(!state.paintAcknowledged){state.paintAcknowledged=true;let notified=false;const painted=()=>{if(notified)return;notified=true;bridge.postMessage(JSON.stringify({action:'ui-painted',key:'',value:''}));};if(typeof window.requestAnimationFrame==='function'){window.requestAnimationFrame(()=>window.requestAnimationFrame(painted));setTimeout(painted,500);}else painted();}}else if(message.type==='error'){state.pending=false;$('toast').textContent=message.message;$('toast').hidden=false;render();setTimeout(()=>$('toast').hidden=true,7000);}}catch(error){$('status').textContent='Oberflächenfehler: '+String(error);}});bridge.postMessage(JSON.stringify({action:'ready',key:'',value:''}));}
+document.addEventListener('change',e=>{const input=e.target.closest('input[data-cleaner-id]');if(input){cleanerSelect('item',input.dataset.cleanerId,input.checked);return;}const el=e.target.closest('select[data-option]');if(el)send('option',el.dataset.option,el.value);});
+if(bridge){bridge.addEventListener('message',e=>{try{const message=typeof e.data==='string'?JSON.parse(e.data):e.data;if(message.type==='state'){state.pending=false;state.data=message.data;syncCleaner();if(state.draftExtra===state.data.extra&&!state.data.settingsError)state.draftExtra=null;render();if(!state.paintAcknowledged){state.paintAcknowledged=true;let notified=false;const painted=()=>{if(notified)return;notified=true;bridge.postMessage(JSON.stringify({action:'ui-painted',key:'',value:''}));};if(typeof window.requestAnimationFrame==='function'){window.requestAnimationFrame(()=>window.requestAnimationFrame(painted));setTimeout(painted,500);}else painted();}}else if(message.type==='error'){state.pending=false;$('toast').textContent=message.message;$('toast').hidden=false;render();setTimeout(()=>$('toast').hidden=true,7000);}}catch(error){$('status').textContent='Oberflächenfehler: '+String(error);}});bridge.postMessage(JSON.stringify({action:'ready',key:'',value:''}));}
 else{$('status').textContent='Nur in NightFox.exe verfügbar.';$('page').innerHTML='<div class="panel">Diese Oberfläche benötigt den lokalen NightFox-Host.</div>';}
+
+if(typeof window.setInterval==='function')window.setInterval(()=>{if(state.page==='storage'&&state.data?.cleaner?.scan){const expired=cleanerExpired(state.data.cleaner.scan);if(expired!==state.cleanerExpiredFlag){state.cleanerExpiredFlag=expired;render();}}},1000);

@@ -41,7 +41,7 @@ namespace NightFox
             public string Identity { get { return volume + ":" + indexHigh + ":" + indexLow; } }
             public string Stamp { get { return Identity + ":" + attributes + ":" + links + ":" + Size + ":" + created.Ticks + ":" + written.Ticks; } }
         }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoNative info);

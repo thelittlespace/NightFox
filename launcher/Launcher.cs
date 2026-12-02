@@ -2641,6 +2641,7 @@ namespace NightFox
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
 #if NIGHTFOX_WEBVIEW
+                if (cleanerBusy) { e.Cancel = true; status.Text = "Speicherbereinigung zuerst abschließen."; PublishModern(); return; }
                 if (diagnosticBusy) { e.Cancel = true; status.Text = "Cancel the diagnostic before closing NightFox."; return; }
 #endif
                 store.Set("extra", extraBox.Text.Replace("\r", ""));
@@ -2855,7 +2856,7 @@ namespace NightFox
         {
             if (game != null || loading != null) return;
 #if NIGHTFOX_WEBVIEW
-            if (diagnosticBusy) return;
+            if (diagnosticBusy || cleanerBusy) return;
 #endif
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
@@ -3161,10 +3162,8 @@ namespace NightFox
             if (cancelled) { BackToLauncher("Cancelled."); return; }
             try
             {
-                // The last 8 logs are kept.
-                string[] old = Directory.GetFiles(Store.LogDir, "nightfox-*.log");
-                Array.Sort(old, StringComparer.Ordinal);
-                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); } catch (IOException) { } }
+                // Retain session logs. The explicit scoped cleaner protects
+                // the newest eight and requires confirmation for older files.
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }

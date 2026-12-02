@@ -35,7 +35,7 @@ const literal=v=>JSON.stringify(v).replace(/</g,'\\u003c');
 async function browserTest(child,fixture){
  const assert=(value,message)=>{if(!value)throw Error(message);};
  const sizes=[[1280,800],[1024,640],[800,500],[640,420],[480,340],[360,280]];
- const routes=['home','setup','graphics','mfg','performance','system','diagnostics'];
+ const routes=['home','setup','graphics','mfg','performance','system','storage','diagnostics'];
  async function check(width,height){
   const frame=document.createElement('iframe');frame.style.cssText='position:absolute;left:0;top:0;border:0;width:'+width+'px;height:'+height+'px';
   const loaded=new Promise(resolve=>frame.onload=resolve);frame.srcdoc=child;document.body.append(frame);await loaded;

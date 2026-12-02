@@ -269,6 +269,10 @@ namespace NightFox
         string testState = "Noch nicht geprüft";
         string testKey = "";
         MfgProbeReport lastProbe;
+        bool cleanerBusy;
+        string cleanerStage = "", cleanerError = "";
+        StorageCleaner.Scan cleanerScan;
+        StorageCleaner.Result cleanerResult;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 512 * 1024, RecursionLimit = 12 };
 
         void PrepareStartupSurface()
@@ -285,6 +289,7 @@ namespace NightFox
 
         void OpenNativeRecovery()
         {
+            if (cleanerBusy) { MessageBox.Show(this, "Speicherbereinigung zuerst abschließen.", "NightFox"); return; }
             if (startup != null) startup.Visible = false;
             shell.Visible = true;
             shell.BringToFront();
@@ -513,7 +518,8 @@ namespace NightFox
                     installState = installState, testState = proof, status = status.Text, options = options,
                     probe = report == null ? null : new { requested = report.Requested, accepted = report.Accepted,
                         matched = report.Matched, status = "0x" + report.Status.ToString("x", System.Globalization.CultureInfo.InvariantCulture) },
-                    extra = store.Get("extra", ""), busy = diagnosticBusy || game != null || loading != null,
+                    extra = store.Get("extra", ""), busy = cleanerBusy || diagnosticBusy || game != null || loading != null,
+                    cleaner = new { busy = cleanerBusy, stage = cleanerStage, error = cleanerError, scan = cleanerScan, result = cleanerResult },
                     diagnosticBusy = diagnosticBusy, diagnosticStage = diagnosticStage,
                     settingsError = store.LastSaveError, logDir = Store.LogDir,
                     uiLog = Tail(Path.Combine(Store.LogDir, "launcher-ui.log"), 12000),
@@ -572,8 +578,15 @@ namespace NightFox
                     status.Text = "Protokollauszug in die Zwischenablage kopiert.";
                     return;
                 }
-                if (diagnosticBusy || game != null || loading != null)
-                    throw new InvalidOperationException("Finish or cancel the current operation first.");
+                if (cleanerBusy || diagnosticBusy || game != null || loading != null)
+                    throw new InvalidOperationException("Beende zuerst den laufenden Vorgang.");
+                if (action == "cleaner-scan" || action == "cleaner-delete")
+                {
+                    BeginCleaner(action == "cleaner-delete", key, selected);
+                    return;
+                }
+                // A configuration or session change makes an earlier scan stale.
+                cleanerScan = null;
                 switch (action)
                 {
                     case "play": Play(); break;
@@ -606,6 +619,90 @@ namespace NightFox
                 if (modern != null) modern.Send(json.Serialize(new { type = "error", message = ex.Message }));
             }
             finally { modernHandling = false; PublishModern(); }
+        }
+
+        StorageCleaner MakeCleaner()
+        {
+            Dictionary<string, string> env = Settings.Environment_(store, card, false);
+            var protect = new List<string> { here, Settings.DefaultCacheDir, Settings.CaptureDir,
+                Store.ExistingSavePath("data"), Store.ExistingSavePath("data-profile1"), Store.ExistingSavePath("data-profile2"),
+                Store.ExistingSavePath("data-profile3"), Store.ExistingSavePath("data-profile4"),
+                MfgProxy.Root, ControlSet.FilePath };
+            string gamePath = store.Get("game_exe", "");
+            if (gamePath.Length > 0) protect.Add(Path.GetDirectoryName(Path.GetFullPath(gamePath)));
+            foreach (string key in new string[] { "cache_dir", "streamline_dir" })
+            {
+                string p = store.Get(key, "");
+                if (!string.IsNullOrWhiteSpace(p)) protect.Add(Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(here, p)));
+            }
+            foreach (string key in new string[] { "VICTORY_CACHE_DIR", "VICTORY_DATA_DIR", "VICTORY_GAME_DIR",
+                "VICTORY_STREAMLINE_DIR", "VICTORY_FIDELITYFX_DIR", "VICTORY_CONTROLS_FILE", "VICTORY_RECORD", "VICTORY_STREAMLINE_LOG" })
+            {
+                string p;
+                if (env.TryGetValue(key, out p) && !string.IsNullOrWhiteSpace(p))
+                    protect.Add(Path.GetFullPath(Path.IsPathRooted(p) ? p : Path.Combine(here, p)));
+            }
+            string cache = Settings.CacheDir(store), effective;
+            if (env.TryGetValue("VICTORY_CACHE_DIR", out effective) && !string.IsNullOrWhiteSpace(effective)) cache = effective;
+            if (cache.Length == 0) cache = Settings.DefaultCacheDir;
+            return new StorageCleaner(Store.Dir, Path.GetDirectoryName(MfgProxy.CachedDll),
+                Path.GetFullPath(Path.IsPathRooted(cache) ? cache : Path.Combine(here, cache)), protect, StorageCleaner.EngineRunning);
+        }
+
+        void BeginCleaner(bool deleting, string scanId, string selection)
+        {
+            if (cleanerBusy || diagnosticBusy || game != null || loading != null || StorageCleaner.EngineRunning())
+                throw new InvalidOperationException("Beende Spiel, Vorbereitung und GPU-Diagnose vor der Speicherbereinigung.");
+            StorageCleaner cleaner = MakeCleaner();
+            StorageCleaner.Scan previous = cleanerScan;
+            string[] ids = null;
+            if (deleting)
+            {
+                if (previous == null || !previous.complete || previous.scanId != scanId ||
+                    DateTime.UtcNow < previous.started || DateTime.UtcNow >= previous.expires)
+                    throw new InvalidOperationException("Scan ist nicht mehr gültig. Bitte neu scannen.");
+                if (selection.Length > 16000) throw new ArgumentException("Ungültige Dateiauswahl.");
+                ids = json.Deserialize<string[]>(selection);
+                if (ids == null || ids.Length == 0 || ids.Length > 200) throw new ArgumentException("Keine gültige Dateiauswahl.");
+                var requested = new HashSet<string>(ids, StringComparer.Ordinal);
+                long bytes = 0;
+                foreach (StorageCleaner.Item item in previous.items)
+                    if (requested.Remove(item.id)) bytes += item.bytes;
+                if (requested.Count != 0 || new HashSet<string>(ids, StringComparer.Ordinal).Count != ids.Length)
+                    throw new ArgumentException("Unbekannte oder doppelte Dateiauswahl.");
+                if (MessageBox.Show(this, ids.Length + " ausgewählte Dateien endgültig löschen?\n\n" +
+                    (bytes / 1048576.0).ToString("0.0") + " MiB logische Dateigröße. Tatsächlich freier Speicherplatz kann abweichen.\n\n" +
+                    "NightFox prüft alle ausgewählten Dateien erneut. Unbekannte Dateien, SDKs, Spielstände und Caches werden nicht gelöscht.",
+                    "NightFox - Speicherbereinigung", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
+            cleanerScan = null;
+            cleanerResult = null;
+            cleanerError = "";
+            cleanerBusy = true;
+            cleanerStage = deleting ? "Auswahl erneut prüfen und bereinigen ..." : "Lokale Dateien und Laufwerke werden geprüft ...";
+            status.Text = cleanerStage;
+            Thread worker = new Thread(delegate()
+            {
+                StorageCleaner.Scan scan = null;
+                StorageCleaner.Result result = null;
+                string error = "";
+                try
+                {
+                    if (deleting) result = cleaner.DeleteSelection(previous, scanId, ids, DateTime.UtcNow);
+                    else scan = cleaner.ScanFiles(DateTime.UtcNow);
+                }
+                catch (Exception ex) { error = ex.Message; }
+                Ui(delegate {
+                    cleanerBusy = false; cleanerStage = ""; cleanerError = error;
+                    cleanerScan = scan; cleanerResult = result;
+                    status.Text = error.Length > 0 ? error : deleting
+                        ? result.ok ? "Speicherbereinigung abgeschlossen." : "Bereinigung teilweise abgeschlossen; Ergebnis prüfen."
+                        : "Speicherprüfung abgeschlossen: " + scan.items.Count + " auswählbare Dateien.";
+                    PublishModern();
+                });
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         void BeginMfgDiagnostic(bool probe)
