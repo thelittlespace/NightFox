@@ -121,3 +121,13 @@ test('GPU readiness uses the native classification and exposes invalid stored re
  assert.ok(host.includes('framegenProblem = fgProblem'));
  assert.ok(js.includes('if(d.framegenProblem)pendingReasons.push(d.framegenProblem)'));
 });
+
+test('preparation cancellation and strict probe evidence are bounded and honest',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),js=read('launcher/ui/app.js');
+ assert.ok(launcher.includes('loading.Skipped += delegate { skipWarm = true; }'));
+ assert.ok(launcher.includes('delegate { return cancelled || skipWarm; }'));
+ assert.ok(launcher.includes('drain.ElapsedMilliseconds < 5000'));
+ assert.ok(launcher.includes('class MfgProbeReport'));
+ assert.ok(host.includes('tested == 0 && report != null && report.Evidence && identity == TestIdentity(env)'));
+ assert.ok(js.includes("metric('Akzeptiert',d.probe.accepted+'×')"));
+});

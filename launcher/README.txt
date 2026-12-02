@@ -135,3 +135,9 @@ under target/; local SDKs, manually added config files and mods remain there.
 The new package is deliberately clean; copy only your own needed trusted files
 back after reviewing them. Backups may be removed manually after checking the
 new package. Your AppData settings and saves are not moved or deleted.
+
+MFG: the launcher reports the requested and accepted multiplier, matching
+presents and final Streamline status from the strict synthetic probe. A pass
+requires a successful engine exit, complete matching evidence and an unchanged
+profile. These are not gameplay FPS. Preparation cancellation and pipeline
+skip are observed by the worker before and during subprocess execution.

@@ -2324,6 +2324,36 @@ namespace NightFox
     // The community WinMM installation is deliberately isolated from the
     // normal executable directory. Only a selected MFG gameplay run uses it.
     // The mod is downloaded/verified by the existing get-mfg command.
+    // Machine-readable interpretation of the existing strict engine report.
+    // A successful exit alone is not enough to present an affirmative UI result.
+    sealed class MfgProbeReport
+    {
+        public int Requested { get; private set; }
+        public int Accepted { get; private set; }
+        public long Matched { get; private set; }
+        public uint Status { get; private set; }
+        public bool Evidence { get { return Requested >= 2 && Requested <= 6 && Requested == Accepted && Matched >= 30 && Status == 0; } }
+
+        public static MfgProbeReport Parse(string log)
+        {
+            MatchCollection matches = Regex.Matches(log ?? "",
+                @"^MFG verification: requested (\d+)x, accepted (\d+)x, (\d+) presents reported exactly (\d+) frames with status 0; final status 0x([0-9a-fA-F]+); minimum 30 matching samples\r?$",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            if (matches.Count == 0) return null;
+            Match m = matches[matches.Count - 1];
+            int requested, accepted, exactly;
+            long matched;
+            uint status;
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out requested) ||
+                !int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out accepted) ||
+                !long.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out matched) ||
+                !int.TryParse(m.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out exactly) ||
+                !uint.TryParse(m.Groups[5].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out status) ||
+                exactly != requested) return null;
+            return new MfgProbeReport { Requested = requested, Accepted = accepted, Matched = matched, Status = status };
+        }
+    }
+
     static class MfgProxy
     {
         public const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
@@ -2469,8 +2499,7 @@ namespace NightFox
         LoadingForm loading;
         MenuForm menu;
         Process game;          // the running title
-        Process tool;          // a preparing tool
-        volatile bool cancelled;
+        volatile bool cancelled, skipWarm;
         StreamWriter log;
         string logPath = "";
         IntPtr window = IntPtr.Zero;
@@ -2869,13 +2898,16 @@ namespace NightFox
             env["VICTORY_GAME_DIR"] = Path.GetDirectoryName(exe);
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
             cancelled = false;
+            skipWarm = false;
             loading = new LoadingForm();
-            loading.Skipped += delegate { EndProcess(tool); };
+            loading.Skipped += delegate { skipWarm = true; };
             loading.Cancelled += delegate
             {
                 cancelled = true;
-                Process preparing = tool, running = game;
-                ThreadPool.QueueUserWorkItem(delegate { EndProcess(preparing); EndProcess(running); });
+                // The worker observes cancellation even before its next tool
+                // starts. Only the already-started game needs a separate stop.
+                Process running = game;
+                if (running != null) ThreadPool.QueueUserWorkItem(delegate { EndProcess(running); });
             };
             loading.Show();
             Hide();
@@ -2948,7 +2980,7 @@ namespace NightFox
                         if (!m.Success) return;
                         last = int.Parse(m.Groups[1].Value);
                         Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of NightFox and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
-                    });
+                    }, null, 0, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (code != 0) { Ui(delegate { BackToLauncher("The shaders could not be translated (see prepare.log under Logs). Is the game folder right?"); }); return; }
                     File.WriteAllText(stampFile, stamp);
@@ -2957,8 +2989,8 @@ namespace NightFox
                 began = DateTime.Now;
                 Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of NightFox or of the graphics driver.", -1, 0);
                 int known = -1;
-                Ui(delegate { if (loading != null) loading.CanSkip(true); });
-                RunTool("warm", toolEnv, prepLog, delegate(string line)
+                Ui(delegate { if (loading != null) loading.CanSkip(!prepareOnly); });
+                int warmCode = RunTool("warm", toolEnv, prepLog, delegate(string line)
                 {
                     Match k = Regex.Match(line, @"^(\d+) pipelines known");
                     if (k.Success) known = int.Parse(k.Groups[1].Value);
@@ -2970,12 +3002,18 @@ namespace NightFox
                     string rest = left >= 90 ? string.Format("about {0:0} minutes left", left / 60) : string.Format("about {0:0} s left", left);
                     string slow = left >= 600 ? " The graphics driver is compiling them anew (after an update, or the first time from this folder). Skip starts the game now; they are then compiled as scenes need them, with a slow picture at first." : "";
                     Stage("Compiling pipelines", string.Format("{0:N0} of {1:N0}, {2}.", done, all, rest) + slow, done, all);
-                });
+                }, null, 0, delegate { return cancelled || skipWarm; });
                 Ui(delegate { if (loading != null) loading.CanSkip(false); });
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                if (warmCode != 0)
+                    File.AppendAllText(prepLog, "\r\n# Pipeline preparation " + (skipWarm ? "skipped by user" : "ended with code " + warmCode) + ".\r\n");
                 if (prepareOnly)
                 {
-                    Ui(delegate { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); });
+                    Ui(delegate {
+                        if (loading != null) { loading.Close(); loading = null; }
+                        Environment.ExitCode = warmCode == 0 ? 0 : 1;
+                        Application.Exit();
+                    });
                     return;
                 }
                 Stage("Starting the title", known == 0
@@ -3030,47 +3068,77 @@ namespace NightFox
             {
                 w.AutoFlush = true;
                 p.StartInfo = Info(engineOverride ?? Victory, arguments, here, env);
+                int ended = 0;
+                bool accepting = true, started = false;
+                string outputError = null;
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {
-                    if (e.Data == null) return;
-                    lock (gate) { try { w.WriteLine(e.Data); } catch (ObjectDisposedException) { } }
-                    line(e.Data);
+                    if (e.Data == null) { Interlocked.Increment(ref ended); return; }
+                    lock (gate)
+                    {
+                        if (!accepting) return;
+                        try { w.WriteLine(e.Data); line(e.Data); }
+                        catch (Exception ex) { outputError = ex.Message; }
+                    }
                 };
                 p.OutputDataReceived += on;
                 p.ErrorDataReceived += on;
-                lock (gate) { w.WriteLine("> " + (engineOverride ?? Victory) + " " + arguments); }
-                p.Start();
-                tool = p;
-                p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                w.WriteLine("> " + (engineOverride ?? Victory) + " " + arguments);
                 try
                 {
-                    if (timeoutMilliseconds > 0 || stopRequested != null)
+                    if (stopRequested != null && stopRequested()) return -2;
+                    started = p.Start();
+                    if (!started) return -1;
+                    p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                    Stopwatch elapsed = Stopwatch.StartNew();
+                    while (!p.WaitForExit(150))
                     {
-                        Stopwatch elapsed = Stopwatch.StartNew();
-                        while (!p.WaitForExit(150))
+                        if (stopRequested != null && stopRequested())
                         {
-                            if (stopRequested != null && stopRequested())
-                            {
-                                EndProcess(p);
-                                // A child downloader may still own redirected
-                                // handles. Do not wait indefinitely to drain them.
-                                try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
-                                lock (gate) { w.WriteLine("Diagnostic cancelled."); }
-                                return -2;
-                            }
-                            if (timeoutMilliseconds > 0 && elapsed.ElapsedMilliseconds >= timeoutMilliseconds)
-                            {
-                                EndProcess(p);
-                                try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
-                                lock (gate) { w.WriteLine("Error: diagnostic process timed out."); }
-                                return -1;
-                            }
+                            EndProcess(p);
+                            lock (gate) { w.WriteLine("Operation cancelled."); }
+                            return -2;
+                        }
+                        if (timeoutMilliseconds > 0 && elapsed.ElapsedMilliseconds >= timeoutMilliseconds)
+                        {
+                            EndProcess(p);
+                            lock (gate) { w.WriteLine("Error: process timed out."); }
+                            return -1;
                         }
                     }
-                    p.WaitForExit(); // Drain asynchronous stdout and stderr.
+                    // Process.WaitForExit() without a timeout also waits for
+                    // redirected pipes, which a child downloader can keep open.
+                    // Give both readers a bounded drain and fail closed if the
+                    // output cannot be fully captured (especially for MFG).
+                    Stopwatch drain = Stopwatch.StartNew();
+                    while (Interlocked.CompareExchange(ref ended, 0, 0) < 2 && drain.ElapsedMilliseconds < 5000)
+                    {
+                        if (stopRequested != null && stopRequested()) return -2;
+                        Thread.Sleep(20);
+                    }
+                    lock (gate)
+                    {
+                        if (outputError != null)
+                            throw new IOException("Unable to capture complete process output: " + outputError);
+                        if (Interlocked.CompareExchange(ref ended, 0, 0) < 2)
+                        {
+                            w.WriteLine("Error: child process output did not close in time.");
+                            return -1;
+                        }
+                    }
                     return p.ExitCode;
                 }
-                finally { tool = null; }
+                catch
+                {
+                    if (started) EndProcess(p);
+                    throw;
+                }
+                finally
+                {
+                    lock (gate) { accepting = false; }
+                    try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
+                    p.OutputDataReceived -= on; p.ErrorDataReceived -= on;
+                }
             }
         }
 
@@ -3100,7 +3168,7 @@ namespace NightFox
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                logPath = Path.Combine(Store.LogDir, "nightfox-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                logPath = Path.Combine(Store.LogDir, "nightfox-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".log");
                 log = new StreamWriter(logPath, false, new UTF8Encoding(false));
                 log.AutoFlush = true;
                 List<string> parts = new List<string>();
@@ -3123,9 +3191,18 @@ namespace NightFox
                 };
                 p2.OutputDataReceived += on;
                 p2.ErrorDataReceived += on;
-                p2.Start();
-                p2.BeginOutputReadLine(); p2.BeginErrorReadLine();
-                game = p2;
+                try
+                {
+                    if (!p2.Start()) throw new IOException("NightFox engine process did not start.");
+                    game = p2;
+                    p2.BeginOutputReadLine(); p2.BeginErrorReadLine();
+                }
+                catch
+                {
+                    if (game == p2) { EndProcess(p2); game = null; }
+                    p2.Dispose();
+                    throw;
+                }
                 SetPriority();
                 window = IntPtr.Zero;
                 watch.Start();
@@ -3155,12 +3232,13 @@ namespace NightFox
         {
             try
             {
-                // The game's output is read to its end first.
-                if (game != null) game.WaitForExit();
+                // Never wait on redirected child pipes on the UI thread.
+                // Inspect only the recent portion of the current log.
                 string found = "";
                 using (FileStream f = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (StreamReader r = new StreamReader(f))
                 {
+                    if (f.Length > 65536) { f.Seek(-65536, SeekOrigin.End); r.ReadLine(); }
                     string line;
                     while ((line = r.ReadLine()) != null)
                         if (line.StartsWith("Error: ", StringComparison.Ordinal)) found = line.Substring(7);

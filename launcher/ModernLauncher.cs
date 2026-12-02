@@ -268,6 +268,7 @@ namespace NightFox
         string installState = "Noch nicht geprüft";
         string testState = "Noch nicht geprüft";
         string testKey = "";
+        MfgProbeReport lastProbe;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 512 * 1024, RecursionLimit = 12 };
 
         void PrepareStartupSurface()
@@ -374,8 +375,21 @@ namespace NightFox
                 if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
                 using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
-                    if (f.Length > bytes) f.Seek(-bytes, SeekOrigin.End);
-                    using (StreamReader reader = new StreamReader(f, Encoding.UTF8, true)) return reader.ReadToEnd();
+                    long length = f.Length;
+                    int count = (int)Math.Min(length, bytes);
+                    f.Seek(length - count, SeekOrigin.Begin);
+                    byte[] buffer = new byte[count];
+                    int read = 0;
+                    while (read < count)
+                    {
+                        int n = f.Read(buffer, read, count - read);
+                        if (n == 0) break;
+                        read += n;
+                    }
+                    string tail = Encoding.UTF8.GetString(buffer, 0, read);
+                    // Do not display a partial first UTF-8 line after truncation.
+                    int first = length > count ? tail.IndexOf('\n') : -1;
+                    return first >= 0 ? tail.Substring(first + 1) : tail.TrimStart('\uFEFF');
                 }
             }
             catch (IOException) { return ""; }
@@ -482,8 +496,10 @@ namespace NightFox
                 bool enabled = card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1";
                 string fgProblem = Settings.FrameGenerationProblem(store, card, env);
                 int hags = Recommended.GpuScheduling();
+                bool currentTest = testKey.Length != 0 && testKey == TestIdentity(env);
                 string proof = diagnosticBusy && testState == "GPU-Test läuft" ? testState :
-                    testKey.Length != 0 && testKey == TestIdentity(env) ? testState : "Nicht für dieses Profil geprüft";
+                    currentTest ? testState : "Nicht für dieses Profil geprüft";
+                MfgProbeReport report = currentTest && !diagnosticBusy ? lastProbe : null;
                 modern.Send(json.Serialize(new { type = "state", data = new {
                     version = Application.ProductVersion, engine = File.Exists(Victory), enginePath = Victory,
                     gpu = card.Name, vram = card.Gb, legacyRtx = card.LegacyRtx,
@@ -495,6 +511,8 @@ namespace NightFox
                     dlssOff = !Settings.On(env, "VICTORY_DLSS"), loader = store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM" : "Direct",
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
                     installState = installState, testState = proof, status = status.Text, options = options,
+                    probe = report == null ? null : new { requested = report.Requested, accepted = report.Accepted,
+                        matched = report.Matched, status = "0x" + report.Status.ToString("x", System.Globalization.CultureInfo.InvariantCulture) },
                     extra = store.Get("extra", ""), busy = diagnosticBusy || game != null || loading != null,
                     diagnosticBusy = diagnosticBusy, diagnosticStage = diagnosticStage,
                     settingsError = store.LastSaveError, logDir = Store.LogDir,
@@ -617,12 +635,13 @@ namespace NightFox
             diagnosticRefresh.Start();
             verifiedCacheStamp = "";
             installState = "Prüfung läuft";
-            if (probe) { testKey = identity; testState = "GPU-Test läuft"; }
+            if (probe) { testKey = identity; testState = "GPU-Test läuft"; lastProbe = null; }
             diagnosticStage = probe ? "GPU-Test wird vorbereitet ..." : "MFG-Installation wird geprüft ...";
             status.Text = diagnosticStage;
             Thread worker = new Thread(delegate()
             {
                 bool verified = false, passed = false;
+                MfgProbeReport report = null;
                 string outcome = "";
                 try
                 {
@@ -662,9 +681,10 @@ namespace NightFox
                         DiagnosticStage("GPU-Test für " + (frames ?? "2") + "× läuft ...");
                         int tested = RunTool("upscaler-check --require-mfg --output 1920x1080", probeEnv, testLog, delegate(string line) { }, executable, 240000, stop);
                         if (diagnosticCancelled) throw new OperationCanceledException();
-                        passed = tested == 0;
+                        report = MfgProbeReport.Parse(Tail(testLog, 22000));
+                        passed = tested == 0 && report != null && report.Evidence && identity == TestIdentity(env);
                         outcome = passed ? "GPU-Test bestanden: angeforderter Multiplikator in der Testszene bestätigt." :
-                            "GPU-Test fehlgeschlagen: Multiplikator nicht bestätigt. Siehe mfg-test.log.";
+                            "GPU-Test fehlgeschlagen oder Profil geändert: Multiplikator nicht bestätigt. Siehe mfg-test.log.";
                     }
                     else outcome = "MFG Unlocker installiert und SHA-256 verifiziert.";
                 }
@@ -675,7 +695,11 @@ namespace NightFox
                     diagnosticRefresh.Stop();
                     diagnosticStage = "";
                     RememberVerifiedCache(verified);
-                    if (probe) { testKey = identity; testState = diagnosticCancelled ? "Abgebrochen" : passed ? "Bestanden" : "Nicht bestanden"; }
+                    if (probe)
+                    {
+                        testKey = identity; lastProbe = report;
+                        testState = diagnosticCancelled ? "Abgebrochen" : passed ? "Bestanden" : "Nicht bestanden";
+                    }
                     status.Text = outcome;
                     PublishModern();
                 });

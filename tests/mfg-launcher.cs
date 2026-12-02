@@ -123,6 +123,11 @@ namespace NightFox
             Assert(Settings.FrameGenerationProblem(selected, ada, nativeEnv) == null, "RTX 40 rejected 2x");
             selected.Set("extra", "NIGHTFOX_MFG_WINMM_PROXY=1");
             Assert(!Settings.Environment_(selected, turing, false).ContainsKey("VICTORY_MFG_WINMM_PROXY"), "Internal proxy flag can be set by advanced options");
+            MfgProbeReport report = MfgProbeReport.Parse("MFG verification: requested 6x, accepted 6x, 38 presents reported exactly 6 frames with status 0; final status 0x0; minimum 30 matching samples\r\n");
+            Assert(report != null && report.Evidence && report.Matched == 38, "Valid 6x engine report not recognized");
+            report = MfgProbeReport.Parse("MFG verification: requested 6x, accepted 2x, 12 presents reported exactly 6 frames with status 0; final status 0x0; minimum 30 matching samples");
+            Assert(report != null && !report.Evidence, "Fallback was presented as proof of 6x");
+            Assert(MfgProbeReport.Parse("MFG smoke test passed at the requested multiplier.") == null, "Success message without metrics was accepted");
             Console.WriteLine("MFG launcher settings tests passed.");
             return 0;
         }
