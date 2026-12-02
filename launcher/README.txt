@@ -153,3 +153,8 @@ Only fixed local NTFS volumes are eligible. Each confirmed deletion writes a
 new local cleaner-*.log audit report in AppData/NightFox, with planned files,
 attempts and completed removals. A failed operation stops and reports the
 actual completed subset; no rollback of already deleted files is promised.
+
+The storage overview also measures protected cache files read-only, with a
+bounded metadata walk (up to 12,000 entries / approximately 2.5 seconds).
+Partial measurements are labeled as such. Cache files are never selectable.
+The last audit report can be located directly in Windows Explorer.

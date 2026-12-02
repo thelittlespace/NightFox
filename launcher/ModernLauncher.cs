@@ -561,6 +561,13 @@ namespace NightFox
                     Process.Start("explorer.exe", "\"" + folder + "\"");
                     return;
                 }
+                if (action == "cleaner-audit")
+                {
+                    if (cleanerResult == null || string.IsNullOrEmpty(cleanerResult.auditPath) || !File.Exists(cleanerResult.auditPath))
+                        throw new IOException("Kein lokaler Bereinigungsbericht vorhanden.");
+                    Process.Start("explorer.exe", "/select,\"" + cleanerResult.auditPath + "\"");
+                    return;
+                }
                 if (action == "copy-log")
                 {
                     string file;

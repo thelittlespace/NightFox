@@ -92,13 +92,15 @@ function cleanerVolumes(volumes){
 function cleanerPanel(d){
  const c=d.cleaner||{},scan=c.scan,items=cleanerItems(scan),selected=cleanerSelection(),chosen=new Set(state.cleanerSelected);
  const busy=state.pending||d.busy,expired=cleanerExpired(scan),locked=busy||expired,total=items.reduce((n,x)=>n+x.bytes,0);
+ const usage=scan?.cacheUsage||c.result?.cacheUsage;
+ const cacheOverview=usage?'<div class="callout"><strong>Geschützter Cache:</strong> '+esc(usage.known?(usage.complete?'':'Mindestens ')+storageBytes(usage.bytes)+' · '+usage.files+' erfasste Dateien':'Nicht ermittelt')+'<p class="smallnote">'+esc(usage.notice||'')+'</p></div>':'';
  const groups=[['logs','Alte Sitzungsprotokolle','Mindestens 30 Tage alt. Die acht jüngsten erkannten Sitzungslogs und aktuelle Diagnose-Logs bleiben geschützt.'],['downloads','MFG-Downloadreste','Nur bekannte, mindestens sieben Tage alte Teil-ZIPs des gepinnten MFG-Installers. Installierte DLLs und Lizenzen bleiben geschützt.']];
  let result='';
  if(c.result){const r=c.result,before=r.before?.[0],after=r.after?.[0];
   const delta=before?.known&&after?.known?after.available-before.available:null;
   result='<div class="panel"><h2 class="'+(r.ok?'good':'warn')+'">'+(r.ok?'Bereinigung abgeschlossen':'Bereinigung nicht vollständig')+'</h2><div class="metrics">'+metric('Entfernte Dateien',r.removedFiles)+metric('Logische Dateigröße',storageBytes(r.removedBytes))+
    metric('Änderung freier Platz (Logs-Laufwerk)',delta===null?'Unbekannt':(delta>=0?'+':'−')+storageBytes(Math.abs(delta)))+'</div><p class="smallnote">Die Laufwerksdifferenz ist eine unabhängige Momentaufnahme; andere Prozesse können sie beeinflussen.</p>'+
-   (r.auditPath?'<p class="smallnote">Lokaler Bereinigungsbericht:</p><div class="path">'+esc(r.auditPath)+'</div>':'')+
+   (r.auditPath?'<p class="smallnote">Lokaler Bereinigungsbericht:</p><div class="path">'+esc(r.auditPath)+'</div><div class="actions">'+btn('cleaner-audit','Bericht im Explorer anzeigen','logs')+'</div>':'')+
    (r.errors?.length?'<div class="callout warning">'+r.errors.map(esc).join(' · ')+'</div>':'')+
    (r.removed?.length?'<details id="cleaner-result-files"><summary>Entfernte Dateien ('+r.removed.length+')</summary>'+r.removed.map(x=>'<div class="path">'+esc(x.path)+' · '+storageBytes(x.bytes)+'</div>').join('')+'</details>':'')+'</div>';
  }
@@ -107,7 +109,7 @@ function cleanerPanel(d){
   '<p class="smallnote">Der Scan löscht nichts. Nichts ist vorausgewählt. Shader, Pipelines, Spielstände, Profile, Backups, NVIDIA-SDK und verifizierte MFG-DLLs bleiben geschützt.</p>'+
   (c.busy?'<div class="operation" role="status"><span class="activity-dot"></span>'+esc(c.stage)+'</div>':d.busy?'<div class="callout warning">Bereinigung während Spielstart, Sitzung oder GPU-Diagnose gesperrt.</div>':'')+
   (c.error?'<div class="callout warning" role="alert">'+esc(c.error)+'</div>':'')+'</div>'+
-  result+'<div class="panel"><h2>Laufwerke & geschützter Cache</h2><p>Speicherplatz auf den jeweiligen Laufwerken. Das ist keine RAM- oder VRAM-Bereinigung.</p>'+cleanerVolumes(scan?.volumes||c.result?.after)+'</div>'+
+  result+'<div class="panel"><h2>Laufwerke & geschützter Cache</h2><p>Speicherplatz auf den jeweiligen Laufwerken. Das ist keine RAM- oder VRAM-Bereinigung.</p>'+cleanerVolumes(scan?.volumes||c.result?.after)+cacheOverview+'</div>'+
   (scan?'<div class="panel"><div class="pathrow"><div><h2>Geprüfte Dateien</h2><p class="smallnote">Scan: '+esc(cleanerDate(scan.scannedAt))+' · gültig bis '+esc(cleanerDate(scan.expiresAt))+'</p></div></div><p class="smallnote">'+esc(scan.notice||'')+'</p>'+
    (expired?'<div class="callout warning">Scan abgelaufen. Bitte erneut scannen.</div>':'')+
    (items.length?'<div class="actions"><button data-cleaner-select="all" '+(locked?'disabled':'')+'>Alle auswählen</button><button data-cleaner-select="none" '+(!selected.items.length||busy?'disabled':'')+'>Auswahl aufheben</button></div>':'<p class="smallnote">Keine sicher freigegebenen Dateireste gefunden.</p>')+

@@ -161,5 +161,8 @@ test('storage cleaner uses only native scan IDs, scoped file handles and idle gu
  assert.ok(cleaner.includes('auditFile.Flush(true)'));
  assert.ok(cleaner.includes('drive.DriveFormat'));
  assert.ok(js.includes('r.auditPath'));
+ assert.ok(cleaner.includes('CacheUsage InspectCache()'));
+ assert.ok(cleaner.includes('timer.ElapsedMilliseconds >= 2500'));
+ assert.ok(js.includes('scan?.cacheUsage||c.result?.cacheUsage'));
  assert.ok(js.includes('JSON.stringify(selection.items.map(x=>x.id))'));
 });

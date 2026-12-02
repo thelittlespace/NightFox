@@ -179,12 +179,20 @@ namespace NightFox
             public long total, available;
             public bool known;
         }
+        public sealed class CacheUsage
+        {
+            public bool known, complete;
+            public long bytes;
+            public int files;
+            public string notice;
+        }
         public sealed class Scan
         {
             public string scanId, scannedAt, expiresAt, notice;
             public bool complete;
             public List<Item> items = new List<Item>();
             public List<Volume> volumes = new List<Volume>();
+            public CacheUsage cacheUsage;
             internal DateTime started, expires;
         }
         public sealed class Result
@@ -196,6 +204,7 @@ namespace NightFox
             public List<Item> removed = new List<Item>();
             public List<string> errors = new List<string>();
             public List<Volume> before, after;
+            public CacheUsage cacheUsage;
         }
 
         public StorageCleaner(string home, string mfgVersionDirectory, string cachePath, IEnumerable<string> protect, Func<bool> running)
@@ -254,6 +263,79 @@ namespace NightFox
                 result.Add(volume);
             }
             return result;
+        }
+
+        // Cache accounting is intentionally read-only and separate from
+        // candidates. Bound traversal; report a partial lower bound instead
+        // of claiming exact usage on large or inaccessible cache trees.
+        CacheUsage InspectCache()
+        {
+            var usage = new CacheUsage { complete = true, notice = "" };
+            if (!Directory.Exists(cache)) { usage.complete = false; usage.notice = "Cache nicht gefunden oder nicht lesbar."; return usage; }
+            var queue = new Queue<string>();
+            queue.Enqueue(cache);
+            Stopwatch timer = Stopwatch.StartNew();
+            int remaining = 12000;
+            try
+            {
+                using (var rootPin = new PinnedDirectory(cache))
+                {
+                    usage.known = true;
+                    while (queue.Count > 0)
+                    {
+                        if (remaining <= 0 || timer.ElapsedMilliseconds >= 2500)
+                        {
+                            usage.complete = false;
+                            break;
+                        }
+                        string dir = queue.Dequeue();
+                        try
+                        {
+                            using (var pin = new PinnedDirectory(dir))
+                            {
+                                foreach (string entry in Directory.EnumerateFileSystemEntries(dir))
+                                {
+                                    if (--remaining < 0 || timer.ElapsedMilliseconds >= 2500)
+                                    {
+                                        usage.complete = false;
+                                        break;
+                                    }
+                                    try
+                                    {
+                                        FileAttributes attrs = File.GetAttributes(entry);
+                                        if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                                        {
+                                            usage.complete = false;
+                                            continue;
+                                        }
+                                        if ((attrs & FileAttributes.Directory) != 0) { queue.Enqueue(entry); continue; }
+                                        // No file content is opened or hashed for cache
+                                        // accounting. The handle is metadata-only.
+                                        using (SafeFileHandle handle = Open(entry, AttributesAccess, 7, 0))
+                                        {
+                                            FileInfoNative info = Info(handle);
+                                            if ((info.attributes & (DirectoryFlag | Reparse | 0x1000)) != 0 || info.Size < 0)
+                                            { usage.complete = false; continue; }
+                                            usage.bytes = checked(usage.bytes + info.Size);
+                                            usage.files++;
+                                        }
+                                    }
+                                    catch (IOException) { usage.complete = false; }
+                                    catch (UnauthorizedAccessException) { usage.complete = false; }
+                                    catch (OverflowException) { usage.complete = false; return usage; }
+                                }
+                            }
+                        }
+                        catch (IOException) { usage.complete = false; }
+                        catch (UnauthorizedAccessException) { usage.complete = false; }
+                    }
+                }
+            }
+            catch (Exception) { usage.complete = false; }
+            usage.notice = usage.complete
+                ? "Logische Größen regulärer Cache-Dateien. Der Cache bleibt geschützt."
+                : "Teilprüfung: Zeit-/Dateigrenze oder nicht lesbare bzw. verknüpfte Einträge. Nur erfasste Dateigrößen.";
+            return usage;
         }
 
         static List<string> Entries(string dir, ref int remaining)
@@ -352,6 +434,7 @@ namespace NightFox
                 c.scan.expiresAt = c.scan.expires.ToString("o");
                 c.scan.scanId = Guid.NewGuid().ToString("N");
                 c.scan.volumes = Volumes();
+                if (wanted == null) c.scan.cacheUsage = InspectCache();
                 int validLogs = 0;
                 if (Directory.Exists(logs))
                 {
@@ -424,7 +507,7 @@ namespace NightFox
                 Idle();
                 if (DateTime.UtcNow < scan.started || DateTime.UtcNow >= scan.expires)
                     throw new InvalidOperationException("Scan ist während der erneuten Prüfung abgelaufen. Keine Datei gelöscht.");
-                var result = new Result { before = Volumes() };
+                var result = new Result { before = Volumes(), cacheUsage = scan.cacheUsage };
                 // A new audit file is created only after the full preflight.
                 // Flush intent before each irreversible action, even if the
                 // launcher crashes before it can display the result.

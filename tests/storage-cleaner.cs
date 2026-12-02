@@ -47,6 +47,8 @@ namespace NightFox
                 File.WriteAllText(Path.Combine(cache, "shader.bin"), "protected");
                 StorageCleaner.Scan scan = cleaner.ScanFiles(now);
                 Assert(scan.complete && scan.items.Count == 4, "Expected three old logs and one partial download");
+                Assert(scan.cacheUsage != null && scan.cacheUsage.known && scan.cacheUsage.complete &&
+                    scan.cacheUsage.files == 1 && scan.cacheUsage.bytes == new FileInfo(Path.Combine(cache, "shader.bin")).Length, "Read-only cache accounting failed");
                 Assert(scan.items.All(x => x.path != unknown && x.path != fixedLog && x.path != dll && x.path != recent), "Protected file was selectable");
                 Assert(scan.items.Count(x => x.category == "downloads") == 1, "MFG category wrong");
                 string[] all = scan.items.Select(x => x.id).ToArray();
