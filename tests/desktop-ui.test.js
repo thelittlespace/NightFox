@@ -79,7 +79,7 @@ test('native startup hides legacy controls and waits for a painted desktop',()=>
  assert.ok(launcher.includes('PrepareStartupSurface();'));
  assert.ok(host.includes('class StartupSurface'));
  assert.ok(host.includes('g.RotateTransform'));
- assert.ok(host.includes('SystemParametersInfo(0x1042'));
+ assert.ok(launcher.includes('SystemParametersInfo(0x1042'));
  assert.ok(host.includes('!modernPainted'));
  assert.ok(host.includes('startup.Visible = false;'));
  assert.ok(host.includes('startup.ShowFailure'));
@@ -99,4 +99,14 @@ test('QoL: verified cache invalidation, bounded diagnostic cancellation and unsa
  assert.ok(js.includes('extraDirty()'));
  assert.ok(js.includes('data-discard-extra'));
  assert.ok(js.includes("action==='copy-log'?state.logTab"));
+});
+
+test('preparation window has real measured progress and cancellable scrollable details',()=>{
+ const launcher=read('launcher/Launcher.cs');
+ assert.ok(launcher.includes('class LoadingForm : ResponsiveForm'));
+ assert.ok(launcher.includes('class LaunchProgress : Control'));
+ assert.ok(launcher.includes('100L * Math.Min(done, total) / total'));
+ assert.ok(launcher.includes('detail.ReadOnly = true; detail.ScrollBars = ScrollBars.Vertical'));
+ assert.ok(launcher.includes('cancellationSent'));
+ assert.ok(launcher.includes('p.CancelOutputRead(); p.CancelErrorRead()'));
 });

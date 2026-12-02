@@ -168,6 +168,22 @@ namespace NightFox
             finally { System.IO.Directory.Delete(dir, true); }
         }
 
+        static void CheckLoadingWindow()
+        {
+            using (LoadingForm form = new LoadingForm())
+            {
+                form.Show();
+                Application.DoEvents();
+                form.Show_("Test preparation", new string('x', 4000), 2, 5);
+                form.CanSkip(true);
+                Application.DoEvents();
+                Assert(form.ClientSize.Height > 0, "Preparation window has no client area");
+                form.Show_("Test unknown progress", "Details remain visible", -1, 0);
+                form.CanSkip(false);
+                form.Close();
+            }
+        }
+
         [STAThread]
         static int Main()
         {
@@ -176,6 +192,7 @@ namespace NightFox
             Application.SetCompatibleTextRenderingDefault(false);
             CheckOptions();
             CheckAtomicSettings();
+            CheckLoadingWindow();
             CheckProxy();
             CheckCard();
             CheckShell();

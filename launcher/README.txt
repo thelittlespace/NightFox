@@ -122,3 +122,9 @@ polled by its worker; an already running child downloader may finish.
 Settings use an atomic file replacement; advanced edits must be saved or
 discarded before playing or testing. Changed cache metadata invalidates the
 in-session verification; the next install/test still verifies SHA-256.
+
+The game-preparation dialog has scrollable details, indeterminate progress when
+the total is unknown and a measured count/percentage only when available.
+For UI-only development updates on the same compatible engine, run
+scripts\build-launcher.ps1 -UpdateLauncher with NightFox closed. This refreshes
+the existing unpacked package without rebuilding the engine or the ZIP.

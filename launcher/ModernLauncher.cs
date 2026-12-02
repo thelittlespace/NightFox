@@ -33,15 +33,6 @@ namespace NightFox
         readonly bool motion;
         bool failure, released;
 
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
-
-        internal static bool MotionAllowed()
-        {
-            try { int value; return !SystemParametersInfo(0x1042, 0, out value, 0) || value != 0; }
-            catch (Exception) { return true; }
-        }
-
         public StartupSurface(Action retryAction, Action recoveryAction)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -51,7 +42,7 @@ namespace NightFox
             AccessibleName = "NightFox startup";
             using (PictureBox mark = Theme.Mark(160))
                 if (mark.Image != null) logo = new Bitmap(mark.Image);
-            motion = MotionAllowed();
+            motion = MotionPreference.Enabled;
             title = Theme.Label("NightFox", Scaling.Font("Segoe UI Semibold", 27f), Theme.Text);
             description = Theme.Label("Launcher wird initialisiert ...", Theme.Body, Theme.Dim);
             title.AutoSize = description.AutoSize = false;

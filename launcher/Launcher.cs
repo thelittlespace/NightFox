@@ -1757,58 +1757,173 @@ namespace NightFox
         }
     }
 
-    class LoadingForm : ScaledForm
+    // Shared Windows animation preference for both startup and preparation.
+    static class MotionPreference
     {
-        readonly Label stage, detail;
-        readonly ProgressBar bar;
-        readonly Button skip;
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+        public static bool Enabled
+        {
+            get
+            {
+                try { int value; return !SystemParametersInfo(0x1042, 0, out value, 0) || value != 0; }
+                catch (Exception) { return true; }
+            }
+        }
+    }
+
+    // Brand-colored determinate progress, with an animated segment only when
+    // the total is unknown. The number never pretends to be a time estimate.
+    class LaunchProgress : Control
+    {
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly bool motion = MotionPreference.Enabled;
+        bool released;
+        int completed = -1, total;
+        public LaunchProgress()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Back;
+            AccessibleName = "Preparation progress";
+            timer.Interval = 33;
+            timer.Tick += delegate { Invalidate(); };
+            VisibleChanged += delegate { UpdateTimer(); };
+        }
+
+        public void SetProgress(int done, int count)
+        {
+            total = Math.Max(0, count);
+            completed = done < 0 || total == 0 ? -1 : Math.Min(done, total);
+            AccessibleDescription = completed < 0 ? "Progress not yet measurable" : completed + " of " + total;
+            UpdateTimer();
+            Invalidate();
+        }
+
+        void UpdateTimer()
+        {
+            if (released) return;
+            if (Visible && motion && completed < 0) timer.Start(); else timer.Stop();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = ClientSize.Width, h = Math.Max(2, Math.Min(ClientSize.Height, LayoutUnits.Px(10)));
+            if (w < 2 || ClientSize.Height < 2) return;
+            Rectangle area = new Rectangle(0, (ClientSize.Height - h) / 2, w - 1, h - 1);
+            using (GraphicsPath track = Theme.Rounded(area, 5))
+            using (SolidBrush bg = new SolidBrush(Theme.Panel))
+            {
+                g.FillPath(bg, track);
+                int filled = completed < 0 ? Math.Max(2, w / 4) : (int)((long)w * completed / Math.Max(1, total));
+                if (filled <= 0) return;
+                int x = completed >= 0 ? 0 : motion ? (int)((w - filled) * (.5 - .5 * Math.Cos(clock.Elapsed.TotalSeconds * 2.8))) : (w - filled) / 2;
+                GraphicsState saved = g.Save();
+                g.SetClip(track);
+                Rectangle part = new Rectangle(x, area.Y, filled, h);
+                using (LinearGradientBrush gradient = new LinearGradientBrush(part, Color.FromArgb(95, 98, 221), Theme.Accent, LinearGradientMode.Horizontal))
+                    g.FillRectangle(gradient, part);
+                g.Restore(saved);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !released) { released = true; timer.Stop(); timer.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
+    class LoadingForm : ResponsiveForm
+    {
+        readonly Label stage, count;
+        readonly TextBox detail;
+        readonly LaunchProgress bar;
+        readonly Button skip, cancel;
+        bool cancellationSent;
         public event Action Cancelled, Skipped;
 
         public LoadingForm()
         {
-            Text = "NightFox";
+            Text = "NightFox - Spielstart";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Back;
-            AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(560, 236);
-            PictureBox mark = Theme.Mark(42); mark.Location = new Point(24, 14);
-            Label head = Theme.Label("NightFox  /  Getting ready", Theme.Head, Theme.Text);
-            head.Location = new Point(76, 15);
-            Controls.Add(mark);
-            stage = Theme.Label("", Theme.Body, Theme.Text);
-            stage.Location = new Point(26, 66);
-            bar = new ProgressBar();
-            bar.Location = new Point(26, 94); bar.Size = new Size(508, 14);
-            bar.Style = ProgressBarStyle.Marquee; bar.MarqueeAnimationSpeed = 25;
-            detail = new Label();
-            detail.Font = Theme.Small; detail.ForeColor = Theme.Dim;
-            detail.Location = new Point(26, 114); detail.Size = new Size(508, 66);
-            Button cancel = Theme.Button("Cancel", false);
-            cancel.Location = new Point(444, 186); cancel.Width = 90;
-            cancel.Click += delegate { if (Cancelled != null) Cancelled(); };
-            skip = Theme.Button("Skip: compile while playing", false);
-            skip.Location = new Point(236, 186); skip.Width = 198;
-            skip.Visible = false;
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill; root.Padding = LayoutUnits.Pad(18);
+            root.ColumnCount = 1; root.RowCount = 6;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (int height in new int[] { 70, 32, 24, 23 })
+                root.RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(height)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(54)));
+            Controls.Add(root);
+
+            Panel header = new Panel(); header.Dock = DockStyle.Fill;
+            PictureBox mark = Theme.Mark(LayoutUnits.Px(51));
+            mark.Location = new Point(LayoutUnits.Px(3), LayoutUnits.Px(5));
+            Label name = LayoutUnits.Text("NightFox", Theme.Head, Theme.Text, 32);
+            Label caption = LayoutUnits.Text("RUNTIME  /  SPIELSTART", Theme.Small, Theme.Accent, 24);
+            name.Location = new Point(LayoutUnits.Px(66), 0);
+            caption.Location = new Point(LayoutUnits.Px(68), LayoutUnits.Px(35));
+            header.Controls.AddRange(new Control[] { mark, name, caption });
+            header.Resize += delegate { name.Width = caption.Width = Math.Max(1, header.Width - LayoutUnits.Px(76)); };
+            root.Controls.Add(header, 0, 0);
+
+            stage = LayoutUnits.Text("Vorbereitung ...", Theme.Strong, Theme.Text, 32);
+            stage.Dock = DockStyle.Fill; stage.AutoEllipsis = true;
+            root.Controls.Add(stage, 0, 1);
+            bar = new LaunchProgress(); bar.Dock = DockStyle.Fill;
+            root.Controls.Add(bar, 0, 2);
+            count = LayoutUnits.Text("Initialisierung", Theme.Small, Theme.Dim, 23);
+            count.Dock = DockStyle.Fill;
+            root.Controls.Add(count, 0, 3);
+
+            // Full status is selectable and scrollable instead of being clipped
+            // inside a fixed-height label.
+            detail = LayoutUnits.Field(true);
+            detail.Dock = DockStyle.Fill; detail.ReadOnly = true; detail.ScrollBars = ScrollBars.Vertical;
+            detail.Font = Theme.Small; detail.AccessibleName = "Preparation details";
+            root.Controls.Add(detail, 0, 4);
+
+            TableLayoutPanel footer = new TableLayoutPanel();
+            footer.Dock = DockStyle.Fill; footer.ColumnCount = 2; footer.RowCount = 1;
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LayoutUnits.Px(132)));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            skip = LayoutUnits.Button("Pipelines im Spiel kompilieren", false, 40);
+            skip.Dock = DockStyle.Fill; skip.Visible = false;
             skip.Click += delegate { skip.Enabled = false; if (Skipped != null) Skipped(); };
-            Controls.AddRange(new Control[] { head, stage, bar, detail, skip, cancel });
+            cancel = LayoutUnits.Button("Abbrechen", false, 40);
+            cancel.Dock = DockStyle.Fill;
+            cancel.Click += delegate
+            {
+                if (cancellationSent) return;
+                cancellationSent = true; cancel.Enabled = false; skip.Enabled = false;
+                stage.Text = "Abbruch läuft ..."; count.Text = "Vorgang wird beendet";
+                if (Cancelled != null) Cancelled();
+            };
+            footer.Controls.Add(skip, 0, 0); footer.Controls.Add(cancel, 1, 0);
+            root.Controls.Add(footer, 0, 5);
+            PreferredWindow(620, 365, 470, 320);
+            bar.SetProgress(-1, 0);
         }
 
-        // done < 0 or total <= 0: no known end (the bar runs to and fro).
-        // The pipelines can be left to the run (it compiles what is missing while playing).
-        public void CanSkip(bool can) { skip.Visible = can; skip.Enabled = can; }
+        public void CanSkip(bool can) { skip.Visible = can && !cancellationSent; skip.Enabled = can && !cancellationSent; }
 
         public void Show_(string stageText, string detailText, int done, int total)
         {
+            if (cancellationSent) return;
             stage.Text = stageText;
-            detail.Text = detailText;
-            if (total > 0 && done >= 0)
-            {
-                bar.Style = ProgressBarStyle.Continuous;
-                bar.Maximum = total; bar.Value = Math.Min(done, total);
-            }
-            else bar.Style = ProgressBarStyle.Marquee;
+            if (detail.Text != detailText) detail.Text = detailText;
+            bar.SetProgress(done, total);
+            count.Text = total > 0 && done >= 0
+                ? Math.Min(done, total) + " / " + total + "  ·  " + (int)(100L * Math.Min(done, total) / total) + "%"
+                : "Wird vorbereitet ...";
         }
     }
 
@@ -2676,7 +2791,12 @@ namespace NightFox
             cancelled = false;
             loading = new LoadingForm();
             loading.Skipped += delegate { EndProcess(tool); };
-            loading.Cancelled += delegate { cancelled = true; EndProcess(tool); EndProcess(game); };
+            loading.Cancelled += delegate
+            {
+                cancelled = true;
+                Process preparing = tool, running = game;
+                ThreadPool.QueueUserWorkItem(delegate { EndProcess(preparing); EndProcess(running); });
+            };
             loading.Show();
             Hide();
             Thread t = new Thread(delegate() { Prepare(exe, console, env, fetchD3d12); });
@@ -2704,14 +2824,14 @@ namespace NightFox
                 if (fetchD3d12)
                 {
                     Stage("Fetching Microsoft's Direct3D 12 runtime", "Windows 10 needs it: about 20 MB from nuget.org, once.", -1, 0);
-                    int got = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { });
+                    int got = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { }, null, 240000, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0 || D3d12Check.Missing(here)) { Ui(delegate { BackToLauncher("Microsoft's Direct3D 12 runtime could not be fetched (see get-d3d12.log under Logs)."); }); return; }
                 }
                 if (!prepareOnly && Settings.NeedsMfg(env))
                 {
                     Stage("Checking MFG Unlocker", "Optional third-party mod from GitHub; download once, SHA-256 checked.", -1, 0);
-                    int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { });
+                    int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { }, null, 360000, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
 #if NIGHTFOX_WEBVIEW
@@ -2852,14 +2972,16 @@ namespace NightFox
                             if (stopRequested != null && stopRequested())
                             {
                                 EndProcess(p);
-                                if (p.HasExited) p.WaitForExit();
+                                // A child downloader may still own redirected
+                                // handles. Do not wait indefinitely to drain them.
+                                try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
                                 lock (gate) { w.WriteLine("Diagnostic cancelled."); }
                                 return -2;
                             }
                             if (timeoutMilliseconds > 0 && elapsed.ElapsedMilliseconds >= timeoutMilliseconds)
                             {
                                 EndProcess(p);
-                                if (p.HasExited) p.WaitForExit();
+                                try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
                                 lock (gate) { w.WriteLine("Error: diagnostic process timed out."); }
                                 return -1;
                             }

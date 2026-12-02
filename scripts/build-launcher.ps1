@@ -5,7 +5,9 @@
 #   .\scripts\build-launcher.ps1 -Package     also builds nightfox-engine.exe (profile dist: one optimized unit, x86-64-v3; without this PC's paths in it)
 #                                             and puts both, a README.txt and the licence into
 #                                             target\nightfox-windows-x64 and its .zip
-param([switch]$Package, [switch]$NativeOnly)
+param([switch]$Package, [switch]$NativeOnly, [switch]$UpdateLauncher)
+if ($Package -and $UpdateLauncher) { throw 'Choose -Package or -UpdateLauncher, not both.' }
+if ($NativeOnly -and $UpdateLauncher) { throw '-UpdateLauncher requires the desktop build.' }
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -39,6 +41,27 @@ if (!$NativeOnly) {
     Copy-Item -LiteralPath (Join-Path $repo 'launcher\NightFox.exe.config') -Destination $out -Force
 }
 "built $exe"
+if ($UpdateLauncher) {
+    $dir = Join-Path $repo 'target\nightfox-windows-x64'
+    if (!(Test-Path -LiteralPath (Join-Path $dir 'nightfox-engine.exe') -PathType Leaf)) {
+        throw 'No existing NightFox package. Run -Package first.'
+    }
+    # The current desktop can be refreshed without rebuilding Rust. Close the
+    # running launcher first; the existing engine and ZIP are not modified.
+    $packageExe = Join-Path $dir 'NightFox.exe'
+    if (Test-Path -LiteralPath $packageExe -PathType Leaf) {
+        try {
+            $check = [IO.File]::Open($packageExe, 'Open', 'ReadWrite', 'None')
+            $check.Dispose()
+        } catch { throw 'Close the packaged NightFox launcher before updating it.' }
+    }
+    foreach ($name in $webNames) { Copy-Item -LiteralPath (Join-Path $out $name) -Destination $dir -Force }
+    Copy-Item -LiteralPath (Join-Path $out 'NightFox.exe.config') -Destination $dir -Force
+    Get-ChildItem -LiteralPath $web -Filter 'WebView2-*.txt' | Copy-Item -Destination $dir -Force
+    Copy-Item -LiteralPath $exe -Destination $packageExe -Force
+    Copy-Item (Join-Path $repo 'launcher\README.txt') $dir -Force
+    Write-Host "Updated desktop launcher in $dir. Engine and ZIP unchanged."
+}
 if ($Package) {
     # The layer, built here so that no path of this PC is left in the program (the compiler writes source paths
     # into it for its error messages): into a target folder of its own, so the usual one keeps its build.
