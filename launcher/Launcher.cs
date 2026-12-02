@@ -389,10 +389,21 @@ namespace NightFox
         public string Name = "";
         public double Gb;   // 0: not found
         public bool Nvidia { get { return Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("GeForce RTX", StringComparison.OrdinalIgnoreCase) >= 0; } }
-        // DLSS Multi Frame Generation (3x through 6x): GeForce RTX 50 cards.
-        public bool Rtx50 { get { return Nvidia && System.Text.RegularExpressions.Regex.IsMatch(Name, @"RTX\s*50\d\d"); } }
-        // Only consumer GeForce RTX 20/30 are offered the third-party mod.
-        public bool LegacyRtx { get { return Nvidia && Regex.IsMatch(Name, @"\bGeForce\s+RTX\s*(20|30)\d\d\b", RegexOptions.IgnoreCase); } }
+        // Use the same conservative consumer GPU classification in both UIs,
+        // recommendations and environment mapping. Do not mistake RTX 5000
+        // Ada workstation cards or GTX cards for GeForce RTX 50-series GPUs.
+        public int ConsumerRtxSeries
+        {
+            get
+            {
+                Match m = Regex.Match(Name ?? "", @"\bGeForce\s+RTX\s*(20|30|40|50)\d{2}\b", RegexOptions.IgnoreCase);
+                return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            }
+        }
+        public bool Rtx50 { get { return ConsumerRtxSeries == 50; } }
+        public bool NativeDlssFg { get { return ConsumerRtxSeries == 40 || ConsumerRtxSeries == 50; } }
+        public bool LegacyRtx { get { return ConsumerRtxSeries == 20 || ConsumerRtxSeries == 30; } }
+        public bool Rtx { get { return Nvidia && Regex.IsMatch(Name ?? "", @"\bRTX\b", RegexOptions.IgnoreCase); } }
         public bool Amd { get { return Name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0; } }
 
         public static Card Detect()
@@ -505,12 +516,15 @@ namespace NightFox
                     new string[] { "WinMM proxy (community guide)", "Direct DLL loading (previous method)" },
                     "WinMM: the verified MFG Unlocker is placed as winmm.dll beside an isolated copy of the NightFox engine, as in the community guide and official mod documentation. Only used when DLSS Frame Generation and MFG are enabled. The ordinary launcher and engine folder are left unchanged. Direct uses the previous explicit DLL-loading method. Restart to change the method."),
                 new Opt("framegen", "Frame Generation", false, "0",
-                    card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
+                    card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } :
+                    card.NativeDlssFg ? new string[] { "0", "1", "fsr", "lossless" } : new string[] { "0", "fsr", "lossless" },
                     card.LegacyRtx
                         ? new string[] { "Off", "2x (MFG Unlocker, needs DLSS)", "3x (MFG Unlocker, experimental)", "4x (MFG Unlocker, experimental)", "5x (MFG Unlocker, experimental)", "6x (MFG Unlocker, experimental)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                         : card.Rtx50
                             ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "5x (Multi Frame Generation, untested)", "6x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
-                            : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
+                            : card.NativeDlssFg
+                                ? new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
+                                : new string[] { "Off", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x through 6x are available on supported RTX 50 cards and experimental with MFG Unlocker on RTX 20/30; the runtime limits the count to what the driver or mod reports. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside nightfox-engine.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
@@ -620,7 +634,7 @@ namespace NightFox
 
         public static bool DlssUsable(Store s, Card card)
         {
-            return StreamlineDir(s).Length > 0 && (card.Nvidia || card.Gb == 0);
+            return StreamlineDir(s).Length > 0 && (card.Rtx || string.IsNullOrEmpty(card.Name));
         }
 
         // One definition of the DLSS FG choices, shared by environment and menu.
@@ -646,7 +660,7 @@ namespace NightFox
         public static void SetDlssFg(Dictionary<string, string> env, Card card, string fg, bool mfg)
         {
             bool legacyMod = mfg && card.LegacyRtx;
-            bool nativeTwo = fg == "1" && !card.LegacyRtx && (card.Nvidia || string.IsNullOrEmpty(card.Name));
+            bool nativeTwo = fg == "1" && card.NativeDlssFg;
             if (IsDlssFg(fg) && (legacyMod || card.Rtx50 || nativeTwo))
             {
                 env["VICTORY_FRAMEGEN"] = "1";
@@ -668,6 +682,53 @@ namespace NightFox
             catch (ArgumentException) { return "Invalid Streamline folder"; }
             catch (NotSupportedException) { return "Invalid Streamline folder"; }
             catch (PathTooLongException) { return "Streamline folder path too long"; }
+        }
+
+        // Return a precise reason instead of quietly starting without a
+        // requested DLSS multiplier. This checks the effective launch switches,
+        // including advanced overrides, and does not change saved preferences.
+        public static string FrameGenerationProblem(Store s, Card card, Dictionary<string, string> env)
+        {
+            bool selected = IsDlssFg(s.Get("framegen", "0"));
+            bool dlssFg = On(env, "VICTORY_FRAMEGEN");
+            bool fsr = On(env, "VICTORY_FSR_FRAMEGEN");
+            bool mod = On(env, "VICTORY_MFG_UNLOCKER");
+            if (selected && !dlssFg)
+            {
+                if (!card.LegacyRtx && !card.NativeDlssFg)
+                    return "DLSS Frame Generation ist auf der erkannten GPU nicht verfügbar. Wähle Aus oder eine Alternative.";
+                if (!On(env, "VICTORY_DLSS"))
+                    return "DLSS Frame Generation ist ausgewählt, aber DLSS oder Streamline fehlt. Prüfe Grafik und Einrichtung.";
+                if (card.LegacyRtx && !mod)
+                    return "DLSS Frame Generation auf RTX 20/30 benötigt den aktivierten MFG Unlocker.";
+                return "Die gespeicherte Frame Generation wird durch die aktuellen Einstellungen oder erweiterten Schalter deaktiviert.";
+            }
+            if (!dlssFg) return null;
+            if (mod && fsr)
+                return "MFG und FSR 3 dürfen nicht gleichzeitig angefordert werden. Prüfe erweiterte Engine-Optionen.";
+            if (mod && !card.LegacyRtx)
+                return "Der optionale MFG Unlocker ist nur für erkannte GeForce RTX 20/30 vorgesehen.";
+            if (!mod && !card.NativeDlssFg && card.LegacyRtx)
+                return "DLSS Frame Generation auf RTX 20/30 benötigt den aktivierten MFG Unlocker.";
+            if (selected && !On(env, "VICTORY_DLSS"))
+                return "Schalte DLSS ein, bevor du den ausgewählten DLSS-Multiplikator verwendest.";
+            string frames;
+            int multiplier = 2;
+            if (env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames) &&
+                (!int.TryParse(frames.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out multiplier) || multiplier < 2 || multiplier > 6))
+                return "Der Frame-Generation-Multiplikator muss eine ganze Zahl zwischen 2 und 6 sein.";
+            if (card.ConsumerRtxSeries == 40 && multiplier > 2)
+                return "Für RTX 40 ist im Launcher natives 2x vorgesehen. Prüfe den Multiplikator in den erweiterten Optionen.";
+            if (mod)
+            {
+                if (!NeedsMfg(env))
+                    return "MFG benötigt DLSS, DLSS Frame Generation und geordnete Submissions (THIN oder ASYNC_SUBMIT).";
+                if (On(env, "VICTORY_STREAMLINE_PRESENT"))
+                    return "STREAMLINE_PRESENT ist mit dem strikten MFG-Test nicht kombinierbar.";
+                string missing = MissingMfgPlugin(env);
+                if (missing != null) return "MFG benötigt das vollständige Streamline SDK. Fehlt: " + missing;
+            }
+            return null;
         }
 
         public static Dictionary<string, string> Environment_(Store s, Card card, bool writeControls = true)
@@ -745,6 +806,9 @@ namespace NightFox
                 else if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
                 env[name.ToUpperInvariant()] = line.Substring(eq + 1).Trim();
             }
+            // This flag is owned by the managed proxy launcher, not advanced
+            // user switches. It is assigned only after the verified copy exists.
+            env.Remove("VICTORY_MFG_WINMM_PROXY");
             return env;
         }
 
@@ -818,9 +882,7 @@ namespace NightFox
         // 20, 30, 40, 50 for a GeForce RTX card of that series; 0: another card.
         static int RtxSeries(Card card)
         {
-            if (!card.Nvidia) return 0;
-            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(card.Name, @"RTX\s*(\d\d)\d\d");
-            return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+            return card.ConsumerRtxSeries;
         }
 
         // Windows' hardware-accelerated GPU scheduling, which DLSS Frame Generation needs: 1 on, 0 off, -1 not known.
@@ -1717,10 +1779,11 @@ namespace NightFox
             Opt o = Array.Find(options, delegate(Opt item) { return item.Key == key; });
             if (o == null || Array.IndexOf(o.Values, choice) < 0 || !boxes[key].Enabled)
                 return false;
-            bool legacyFg = card.LegacyRtx && o.Key == "framegen" && Settings.IsDlssFg(choice);
-            if (legacyFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
+            bool dlssFg = o.Key == "framegen" && Settings.IsDlssFg(choice);
+            bool legacyFg = card.LegacyRtx && dlssFg;
+            if (dlssFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
             {
-                MessageBox.Show(this, "Set the Streamline folder and enable DLSS before selecting MFG Frame Generation.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Wähle den Streamline-Ordner und aktiviere DLSS vor der DLSS Frame Generation.", "NightFox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Fill();
                 return false;
             }
@@ -1740,6 +1803,16 @@ namespace NightFox
             {
                 Fill();
                 return false;
+            }
+            if (o.Key == "dlss" && choice == "off" && Settings.IsDlssFg(store.Get("framegen", "0")))
+            {
+                if (MessageBox.Show(this, "DLSS ausschalten und den gewählten DLSS-Frame-Generation-Modus auf Aus setzen?", "NightFox",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    Fill();
+                    return false;
+                }
+                store.Set("framegen", "0");
             }
             store.Set(o.Key, choice);
             if (o.Key == "mfg_unlocker" && choice == "0")
@@ -2775,6 +2848,13 @@ namespace NightFox
                 return;
             }
             Dictionary<string, string> env = Settings.Environment_(store, card);
+            string fgProblem = prepareOnly ? null : Settings.FrameGenerationProblem(store, card, env);
+            if (fgProblem != null)
+            {
+                status.Text = fgProblem;
+                MessageBox.Show(this, fgProblem, "NightFox - Frame Generation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (!prepareOnly && Settings.NeedsMfg(env))
             {
                 string missing = Settings.MissingMfgPlugin(env);

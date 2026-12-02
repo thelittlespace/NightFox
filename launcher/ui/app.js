@@ -50,6 +50,7 @@ function render(){
  if(state.page==='home'){
   body='<div class="hero panel"><div><span class="eyebrow">NIGHTFOX · EINZELNE RUNTIME</span><h2>Bereit für NightFox.</h2><p>Lokale Engine, eigene Spieldateien, individuelle Grafikeinstellungen. Alles an einem Ort.</p><div class="actions">'+btn('play','NightFox starten','play',true,!d.engine||d.busy)+'<button data-page="setup">Einrichtung</button></div></div><img src="/logo.png" alt="NightFox"></div>'+
   '<div class="metrics">'+metric('Grafikkarte',d.gpu||'Nicht ermittelt')+metric('Videospeicher',d.vram>0?d.vram.toFixed(1)+' GB':'Unbekannt')+metric('MFG-Anforderung',d.mfgRequest||'Aus')+'</div>'+
+  (d.framegenProblem?'<div class="callout warning"><strong>Frame Generation:</strong> '+esc(d.framegenProblem)+' <button data-page="mfg">Konfiguration prüfen</button></div>':'')+
   '<div class="grid"><div class="panel"><h2>Startprüfung</h2>'+readyRows(d)+'</div><div class="panel"><h2>Aktives Profil</h2>'+row('Auflösung',d.resolution)+row('DLSS',d.dlss)+row('Frame Generation',d.framegen)+row('Spielerprofil',d.profile)+'<div class="actions"><button data-page="graphics">Grafik anpassen</button><button data-page="mfg">MFG konfigurieren</button></div></div></div>';
  }else if(state.page==='setup'){
   body='<div class="panel"><h2>Runtime-Status</h2>'+readyRows(d)+'<div class="actions">'+btn('recommend','Empfohlene Einstellungen','settings')+'</div></div>'+pathCard('Spielordner',d.game,'game','Wähle deine eigene Kopie des Titels.')+pathCard('NVIDIA Streamline SDK',d.streamline,'streamline','Für DLSS und DLSS Frame Generation benötigt.')+pathCard('Shader- und Pipeline-Cache',d.cache,'cache','Standardpfad oder ein Laufwerk mit ausreichend Platz.')+'<div class="panel"><h2>NightFox-Engine</h2><div class="path">'+esc(d.enginePath)+'</div><p>Die Engine wird zusammen mit dem Launcher gebaut. Nur NightFox ist verfügbar.</p></div>';
@@ -67,6 +68,7 @@ function render(){
   if(d.hags===0)pendingReasons.push('HAGS einschalten und Windows neu starten');
   if(d.mfgMissing&&d.streamline&&!d.dlssOff)pendingReasons.push('SDK prüfen: '+d.mfgMissing);
   if(legacy&&!active)pendingReasons.push('Unlocker aktivieren');
+  if(d.framegenProblem)pendingReasons.push(d.framegenProblem);
   if(legacy&&active&&!d.canTest&&pendingReasons.length===0)pendingReasons.push('DLSS-Multiplikator wählen');
   const requested=legacy?(d.mfgRequest||'Aus'):(d.framegen||'Aus');
   const verified=legacy&&d.testState==='Bestanden'&&requested!=='Aus';
@@ -86,7 +88,7 @@ function render(){
     row('DLSS',d.dlssOff?'Aus':'Aktiviert',d.dlssOff?'warn':'good')+
     row('HAGS',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn')+
     row('SDK-Plugins',!d.streamline||d.dlssOff?'Nicht geprüft':d.mfgMissing||'Vorhanden',d.streamline&&!d.dlssOff&&!d.mfgMissing?'good':'')+
-    (legacy&&pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':'')+
+    (legacy&&pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':d.framegenProblem?'<div class="callout warning">'+esc(d.framegenProblem)+'</div>':'')+
     (d.diagnosticBusy?'<div class="operation" role="status"><span class="activity-dot"></span>'+esc(d.diagnosticStage||'Diagnose läuft ...')+'</div>':'')+'<div class="actions">'+(legacy?btn('install-mfg','Installieren / prüfen','download',false,!active||!d.engine||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.hags===0||d.busy):'')+'<button data-page="diagnostics">Protokolle</button></div></div></div>'+
     '<div class="panel"><h2>Hinweise</h2><p>Ein ausgewählter Multiplikator ist keine FPS-Messung. Ein bestandener Test gilt nur für die Testszene und das aktuelle Profil.</p>'+
     (legacy?'<p class="smallnote">WinMM ist der dokumentierte Proxy-Ladeweg; Direct bleibt als Alternative verfügbar. Im Spiel mit Backspace das Mod-Menü öffnen und „Follow game“ auswählen. Die Mod ist nicht von NVIDIA unterstützt.</p>':'<p class="smallnote">Die Legacy-Mod ist ausschließlich für erkannte GeForce RTX 20/30 vorgesehen.</p>')+'</div>';

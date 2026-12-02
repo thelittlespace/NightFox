@@ -52,6 +52,17 @@ namespace NightFox
             Card blackwell = new Card { Name = "NVIDIA GeForce RTX 5070", Gb = 12 };
             Card amd = new Card { Name = "AMD Radeon RX 7900", Gb = 20 };
             Card workstation = new Card { Name = "NVIDIA RTX 2000 Ada Generation", Gb = 16 };
+            Card workstation50 = new Card { Name = "NVIDIA RTX 5000 Ada Generation", Gb = 32 };
+            Card gtx = new Card { Name = "NVIDIA GeForce GTX 1080", Gb = 8 };
+            Card unknown = new Card();
+            Assert(ada.NativeDlssFg && blackwell.NativeDlssFg && !turing.NativeDlssFg, "Native DLSS FG classification");
+            Assert(!workstation50.Rtx50 && !gtx.Rtx, "Incorrect workstation/GTX classification");
+            foreach (Card other in new Card[] { amd, gtx, workstation, workstation50, unknown })
+            {
+                Opt options = Find(other, "framegen");
+                Assert(Array.IndexOf(options.Values, "1") < 0 && options.Values.Length == options.Names.Length, "Unsupported GPU has a DLSS FG option");
+                CheckMapping(other, false, "1", null);
+            }
             Assert(turing.LegacyRtx && ampere.LegacyRtx && !ada.LegacyRtx && !blackwell.LegacyRtx && !amd.LegacyRtx && !workstation.LegacyRtx, "Incorrect legacy RTX identification");
             CheckOptions(turing, true);
             CheckOptions(ampere, true);
@@ -98,6 +109,20 @@ namespace NightFox
                 Assert(Settings.MissingMfgPlugin(asyncEnv) == null, "Complete fixture not detected");
             }
             finally { Directory.Delete(dir, true); }
+            Store selected = new Store();
+            selected.Set("framegen", "6");
+            Assert(Settings.FrameGenerationProblem(selected, turing, Env()) != null, "Missing DLSS silently discarded a stored request");
+            Assert(Settings.FrameGenerationProblem(selected, gtx, Env()) != null, "Incompatible stored multiplier not reported");
+            selected.Set("framegen", "1");
+            Dictionary<string, string> nativeEnv = Env();
+            nativeEnv["VICTORY_DLSS"] = "1";
+            nativeEnv["VICTORY_FRAMEGEN"] = "1";
+            nativeEnv["VICTORY_FRAMEGEN_FRAMES"] = "6";
+            Assert(Settings.FrameGenerationProblem(selected, ada, nativeEnv) != null, "RTX 40 accepted a native 6x request");
+            nativeEnv["VICTORY_FRAMEGEN_FRAMES"] = "2";
+            Assert(Settings.FrameGenerationProblem(selected, ada, nativeEnv) == null, "RTX 40 rejected 2x");
+            selected.Set("extra", "NIGHTFOX_MFG_WINMM_PROXY=1");
+            Assert(!Settings.Environment_(selected, turing, false).ContainsKey("VICTORY_MFG_WINMM_PROXY"), "Internal proxy flag can be set by advanced options");
             Console.WriteLine("MFG launcher settings tests passed.");
             return 0;
         }

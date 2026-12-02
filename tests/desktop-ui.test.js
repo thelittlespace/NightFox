@@ -110,3 +110,14 @@ test('preparation window has real measured progress and cancellable scrollable d
  assert.ok(launcher.includes('cancellationSent'));
  assert.ok(launcher.includes('p.CancelOutputRead(); p.CancelErrorRead()'));
 });
+
+test('GPU readiness uses the native classification and exposes invalid stored requests',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),js=read('launcher/ui/app.js');
+ assert.ok(launcher.includes('public int ConsumerRtxSeries'));
+ assert.ok(launcher.includes('bool nativeTwo = fg == "1" && card.NativeDlssFg'));
+ assert.ok(launcher.includes('env.Remove("VICTORY_MFG_WINMM_PROXY")'));
+ assert.ok(launcher.includes('string fgProblem = prepareOnly ? null : Settings.FrameGenerationProblem'));
+ assert.ok(host.includes('nativeDlssFg = card.NativeDlssFg'));
+ assert.ok(host.includes('framegenProblem = fgProblem'));
+ assert.ok(js.includes('if(d.framegenProblem)pendingReasons.push(d.framegenProblem)'));
+});

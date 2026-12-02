@@ -479,17 +479,19 @@ namespace NightFox
                 string frames;
                 env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames);
                 bool mfg = Settings.NeedsMfg(env);
-                bool enabled = store.Get("mfg_unlocker", "0") == "1";
+                bool enabled = card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1";
+                string fgProblem = Settings.FrameGenerationProblem(store, card, env);
+                int hags = Recommended.GpuScheduling();
                 string proof = diagnosticBusy && testState == "GPU-Test läuft" ? testState :
                     testKey.Length != 0 && testKey == TestIdentity(env) ? testState : "Nicht für dieses Profil geprüft";
                 modern.Send(json.Serialize(new { type = "state", data = new {
                     version = Application.ProductVersion, engine = File.Exists(Victory), enginePath = Victory,
                     gpu = card.Name, vram = card.Gb, legacyRtx = card.LegacyRtx,
-                    nativeDlssFg = card.Nvidia && System.Text.RegularExpressions.Regex.IsMatch(card.Name, @"\bRTX\s*(40|50)\d\d\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+                    nativeDlssFg = card.NativeDlssFg, rtx = card.Rtx,
                     game = gamePath, gameReady = File.Exists(gamePath), streamline = Settings.StreamlineDir(store),
-                    cache = cache.Length == 0 ? Settings.DefaultCacheDir : cache, hags = Recommended.GpuScheduling(),
+                    cache = cache.Length == 0 ? Settings.DefaultCacheDir : cache, hags = hags,
                     mfgEnabled = enabled, mfgRequest = mfg ? (frames ?? "2") + "x" : "Aus",
-                    mfgMissing = missing, canTest = card.LegacyRtx && mfg && missing == null && File.Exists(Victory) && Recommended.GpuScheduling() != 0,
+                    mfgMissing = missing, framegenProblem = fgProblem, canTest = card.LegacyRtx && mfg && fgProblem == null && File.Exists(Victory) && hags != 0,
                     dlssOff = !Settings.On(env, "VICTORY_DLSS"), loader = store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM" : "Direct",
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
                     installState = installState, testState = proof, status = status.Text, options = options,
@@ -598,8 +600,13 @@ namespace NightFox
                 throw new IOException("Manual winmm.dll is present beside the normal engine. Back it up while NightFox is closed.");
             Dictionary<string, string> env = Settings.Environment_(store, card);
             env.Remove("VICTORY_MFG_WINMM_PROXY");
-            if (probe && (!Settings.NeedsMfg(env) || Settings.MissingMfgPlugin(env) != null))
-                throw new InvalidOperationException("Configure DLSS, Streamline and a DLSS MFG multiplier before testing.");
+            if (probe)
+            {
+                string problem = Settings.FrameGenerationProblem(store, card, env);
+                if (problem != null) throw new InvalidOperationException(problem);
+                if (!Settings.NeedsMfg(env))
+                    throw new InvalidOperationException("Wähle einen DLSS-MFG-Multiplikator vor dem GPU-Test.");
+            }
             if (probe && Recommended.GpuScheduling() == 0)
                 throw new InvalidOperationException("Enable HAGS in Windows and restart before testing MFG.");
             bool needsD3d12 = probe && D3d12Check.Missing(here);
