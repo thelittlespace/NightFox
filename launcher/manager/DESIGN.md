@@ -35,3 +35,7 @@ The existing orange mockup was not the intended NightFox branding.
 Visual acceptance: build and inspect the app at 1180x760 and 900x620, check
 keyboard focus, scroll containment, long GPU/file names, disabled and running
 states, reduced motion, and the original icon on the title bar/taskbar.
+
+## Refined workspace
+
+A persistent runtime footer presents real process status on every page, with contextual stop, skip and restart. Main pages scroll independently; the footer never moves with their content. Graphics and runtime settings are visually grouped, invalid combinations are disabled, unsaved drafts are marked, and destructive draft replacement uses a keyboard-accessible native dialog. Motion preferences persist and system reduced-motion is respected. Particles pause during game preparation and execution.

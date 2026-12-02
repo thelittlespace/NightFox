@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "tauri": "tauri",
     "app": "tauri dev",
-    "release": "tauri build --no-bundle"
+    "release": "tauri build --no-bundle",
+    "test": "node --experimental-strip-types --test tests/ui-logic.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

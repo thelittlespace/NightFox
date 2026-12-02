@@ -4,6 +4,7 @@ on:
     paths:
       - 'launcher/manager/**'
       - 'scripts/build-manager.ps1'
+      - 'branding/**'
       - '.github/workflows/manager.yml'
   workflow_dispatch:
 permissions:
@@ -25,6 +26,8 @@ jobs:
       - run: rustup toolchain install
       - run: npm ci
       - run: npm run build
+      - name: Frontend logic tests
+        run: npm test
       - run: npm run release
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - uses: actions/upload-artifact@v4

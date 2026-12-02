@@ -1,5 +1,5 @@
 use crate::system::{self, Specs};
-use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Write}, path::{Path, PathBuf}};
 pub type Config = BTreeMap<String, String>;
 
 pub const BASE: &[&str] = &["VICTORY_THIN=1",
@@ -119,10 +119,19 @@ fn decode(s: &str) -> String {
     result
 }
 fn encode(s: &str) -> String { s.replace('\r', "").replace('\\', "\\\\").replace('\n', "\\n") }
-pub fn load(specs: &Specs) -> Config {
+pub fn load(specs: &Specs) -> Result<Config,String> {
+    let path=dir().join("launcher.ini");
+    let text=match fs::read_to_string(&path) {
+        Ok(v)=>v,
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>String::new(),
+        Err(e)=>return Err(format!("Cannot read {}: {e}. Existing settings will not be overwritten. Restart after correcting the file.",path.display())),
+    };
+    Ok(parse(&text,specs))
+}
+fn parse(text:&str,specs:&Specs)->Config {
     let mut c = Config::new();
-    for line in fs::read_to_string(dir().join("launcher.ini")).unwrap_or_default().trim_start_matches('\u{feff}').lines() {
-        if let Some((k,v)) = line.split_once('=') { c.insert(k.to_owned(),decode(v)); }
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if let Some((k,v)) = line.split_once('=') { if !k.is_empty(){c.insert(k.to_owned(),decode(v));} }
     }
     let low = specs.gpu.as_ref().is_some_and(|g| g.vram_mb < 11264);
     for (key, default, values) in OPTIONS {
@@ -133,19 +142,23 @@ pub fn load(specs: &Specs) -> Config {
     }
     c
 }
+pub fn defaults(specs:&Specs)->Config { parse("",specs) }
 pub fn save(c: &Config) -> Result<(),String> {
     fs::create_dir_all(dir()).map_err(err)?;
     let value = c.iter().map(|(k,v)| format!("{k}={}\n", encode(v))).collect::<String>();
     atomic_write(&dir().join("launcher.ini"), &value)
 }
 pub fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
-    let tmp = path.with_extension("nightfox-tmp");
-    fs::write(&tmp,text).map_err(err)?;
-    fs::rename(&tmp,path).map_err(err)
+    let parent=path.parent().ok_or("Missing destination directory")?;
+    let mut tmp=tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+    tmp.write_all(text.as_bytes()).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist(path).map_err(|e|format!("Cannot replace {}: {}",path.display(),e.error))?;
+    Ok(())
 }
 pub fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 pub fn validate_setting(key: &str, value: &str) -> Result<(),String> {
-    if OPTIONS.iter().any(|(k,_,v)| *k==key && v.contains(&value)) || (key=="extra" && value.len() <= 16384) { Ok(()) }
+    if OPTIONS.iter().any(|(k,_,v)| *k==key && v.contains(&value)) || (key=="extra" && value.len() <= 16384 && !value.contains('\0')) { Ok(()) }
     else { Err(format!("Invalid setting: {key}")) }
 }
 pub fn dlss_ready(c: &Config, specs: &Specs) -> bool {
@@ -155,14 +168,16 @@ pub fn dlss_ready(c: &Config, specs: &Specs) -> bool {
 pub fn validate_controls(text: &str) -> Result<(),String> {
     let names: Vec<_> = DEFAULT_CONTROLS.lines().filter_map(|l| l.split_whitespace().next()).collect();
     if text.len() > 8192 { return Err("Controls file is too large".into()); }
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+    let mut seen=BTreeSet::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')) {
         let v: Vec<_> = line.split_whitespace().collect();
         if v.is_empty() || !names.contains(&v[0]) { return Err(format!("Unknown control: {line}")); }
+        if !seen.insert(v[0]) {return Err(format!("Duplicate control: {}",v[0]));}
         let ok = match v[0] {
             "mouse"|"invert_y" => v.len()==2 && ["0","1"].contains(&v[1]),
-            "sensitivity" => v.len()==2 && v[1].parse::<f64>().is_ok_and(|n| n.is_finite() && n>0.0 && n<=10.0),
-            "deadzone" => v.len()==2 && v[1].parse::<f64>().is_ok_and(|n| (0.0..=1.0).contains(&n)),
-            _ => v.len()==3 && v[1..].iter().all(|n| u8::from_str_radix(n,16).is_ok()),
+            "sensitivity" => v.len()==2 && v[1].parse::<f64>().is_ok_and(|n| n.is_finite() && (0.05..=20.0).contains(&n)),
+            "deadzone" => v.len()==2 && v[1].parse::<f64>().is_ok_and(|n| (0.0..=0.9).contains(&n)),
+            _ => (2..=3).contains(&v.len()) && v[1..].iter().all(|n| u8::from_str_radix(n,16).is_ok()),
         };
         if !ok { return Err(format!("Invalid control: {line}")); }
     }
@@ -218,12 +233,81 @@ pub fn environment(c: &Config, specs: &Specs, exe: &Path) -> BTreeMap<String,Str
     }
     e
 }
+
+/// A launch selection must agree with the supported engine modes.
+pub fn validate_launch(c:&Config,specs:&Specs,here:&Path)->Result<(),String> {
+    let fg=get(c,"framegen");
+    let dlss=get(c,"dlss");
+    if dlss!="off" && !dlss_ready(c,specs) {return Err("DLSS requires a compatible NVIDIA card and the Streamline SDK. Select the SDK or turn DLSS off.".into());}
+    if matches!(fg,"1"|"3"|"4") {
+        let series=system::rtx_series(specs);
+        if dlss=="off" || series<4 || (matches!(fg,"3"|"4") && series<5) {
+            return Err("The selected DLSS frame generation mode requires DLSS and a supported RTX GPU.".into());
+        }
+        if get(c,"display")!="fullscreen" {return Err("DLSS frame generation requires fullscreen display mode.".into());}
+        if system::hags()==Some(false) {return Err("Enable hardware-accelerated GPU scheduling in Windows for DLSS frame generation.".into());}
+    }
+    if fg=="fsr" {
+        if get(c,"resolution")!="1080" && dlss=="off" {return Err("FSR 3 frame generation on Series X requires DLSS upscaling. Use Series S or enable DLSS.".into());}
+        let sdk=here.join("fidelityfx");
+        if !["amd_fidelityfx_loader_dx12.dll","amd_fidelityfx_framegeneration_dx12.dll"].iter().all(|n|sdk.join(n).is_file()){
+            return Err("FSR 3 needs the two AMD FidelityFX SDK libraries in the fidelityfx folder next to victory.exe.".into());
+        }
+    }
+    if matches!(fg,"fsr"|"lossless") && matches!(dlss,"quality"|"dlaa") {
+        return Err("Use DLSS Balanced, Performance or Off with the selected frame generation mode.".into());
+    }
+    Ok(())
+}
+pub fn normalize_change(c:&mut Config,key:&str) {
+    if matches!(key,"framegen"|"dlss") && matches!(get(c,"framegen"),"fsr"|"lossless") && matches!(get(c,"dlss"),"quality"|"dlaa"){
+        c.insert("dlss".into(),"balanced".into());
+    }
+    if key=="dlss" && get(c,"dlss")=="off" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+        c.insert("framegen".into(),"0".into());
+    }
+    if key=="framegen" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+        c.insert("display".into(),"fullscreen".into());
+    }
+    if key=="display" && get(c,"display")!="fullscreen" && matches!(get(c,"framegen"),"1"|"3"|"4"){
+        c.insert("framegen".into(),"0".into());
+    }
+}
+pub fn read_controls()->Result<String,String>{
+    match fs::read_to_string(controls()){
+        Ok(text)=>Ok(text),
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(DEFAULT_CONTROLS.into()),
+        Err(e)=>Err(format!("Cannot read controls: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn ini_roundtrip() {
         let x=r"C:\test\new folder".to_string()+"\nVICTORY_LOG=warn";
         assert_eq!(decode(&encode(&x)),x);
+    }
+    #[test] fn atomic_replacement_preserves_latest_content() {
+        let d=tempfile::tempdir().unwrap();
+        let path=d.path().join("launcher.ini");
+        atomic_write(&path,"old").unwrap();
+        atomic_write(&path,"new").unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(),"new");
+    }
+    #[test] fn dependent_options_are_consistent() {
+        let mut c=Config::from([("framegen".into(),"3".into()),("dlss".into(),"off".into())]);
+        normalize_change(&mut c,"dlss");
+        assert_eq!(get(&c,"framegen"),"0");
+        c.insert("framegen".into(),"fsr".into());c.insert("dlss".into(),"quality".into());
+        normalize_change(&mut c,"dlss");
+        assert_eq!(get(&c,"dlss"),"balanced");
+    }
+    #[test] fn controls_validation_matches_engine() {
+        assert!(validate_controls("a 20\nsensitivity 20\ndeadzone 0.9").is_ok());
+        assert!(validate_controls("a 20\na 21").is_err());
+        assert!(validate_controls("deadzone 1").is_err());
+        assert!(validate_controls("sensitivity NaN").is_err());
     }
     #[test] fn setting_validation() {
         assert!(validate_setting("resolution","3440").is_ok());

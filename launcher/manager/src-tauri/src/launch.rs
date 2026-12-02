@@ -1,139 +1,255 @@
 use crate::{config::{self, Config, err, get},system::Specs};
 use serde::Serialize;
 use sha2::{Digest,Sha256};
-use std::{collections::BTreeMap,fs::{self,File,OpenOptions},io::{BufRead,BufReader,Write},os::windows::{process::CommandExt,io::AsRawHandle},path::Path,process::{Child,Command,Stdio},sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},time::{Duration,SystemTime,UNIX_EPOCH}};
+use std::{
+    collections::BTreeMap, fs::{self,File,OpenOptions},
+    io::{BufRead,BufReader,Write}, os::windows::{process::CommandExt,io::AsRawHandle},
+    path::Path, process::{Child,Command,Stdio},
+    sync::{Arc,Mutex}, time::{Duration,SystemTime,UNIX_EPOCH},
+};
 use tauri::{AppHandle,Emitter,Manager};
 
 #[derive(Clone,Serialize)]
-struct Status { state: &'static str, message: String }
+pub struct Status { pub state: &'static str, pub message: String }
 #[derive(Clone,Serialize)]
-struct Progress { stage: String, detail: String, current:u64, total:u64 }
+pub struct Progress { pub stage:String, pub detail:String, pub current:u64, pub total:u64 }
+#[derive(Clone,Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct Snapshot {
+    pub busy:bool, pub status:Status, pub progress:Option<Progress>,
+    pub can_skip:bool, pub can_restart:bool, pub stopping:bool,
+}
+impl Default for Snapshot{
+    fn default()->Self{Self{busy:false,status:Status{state:"idle",message:"Ready".into()},progress:None,can_skip:false,can_restart:false,stopping:false}}
+}
 #[derive(Default)]
-pub struct Run { busy:AtomicBool, cancelled:AtomicBool, skip:AtomicBool, child:Mutex<Option<Child>>, stage:Mutex<String> }
+struct Inner {
+    snapshot:Snapshot,
+    cancelled:bool, skip:bool, restart:bool,
+    stage:String, child:Option<Child>,
+}
+#[derive(Default)]
+pub struct Run { inner:Mutex<Inner> }
+
 impl Run {
-    pub fn busy(&self)->bool{self.busy.load(Ordering::SeqCst)}
-    pub fn begin(&self)->Result<(),String>{
-        if self.busy.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err(){return Err("An operation is already running.".into());}
-        self.cancelled.store(false,Ordering::SeqCst);self.skip.store(false,Ordering::SeqCst);Ok(())
-    }
-    pub fn cancel(&self){self.cancelled.store(true,Ordering::SeqCst);if let Some(c)=self.child.lock().unwrap().as_mut(){let _=c.kill();}}
-    pub fn skip_warm(&self)->Result<(),String>{
-        if self.stage.lock().unwrap().as_str()!="warm"{return Err("Only pipeline warm-up can be skipped.".into());}
-        self.skip.store(true,Ordering::SeqCst);
-        if let Some(c)=self.child.lock().unwrap().as_mut(){let _=c.kill();}
+    pub fn snapshot(&self)->Snapshot{self.inner.lock().unwrap().snapshot.clone()}
+    pub fn busy(&self)->bool{self.snapshot().busy}
+    pub fn begin(&self,message:&str)->Result<(),String>{
+        let mut i=self.inner.lock().unwrap();
+        if i.snapshot.busy{return Err("An operation is already running.".into());}
+        *i=Inner::default();
+        i.snapshot.busy=true;
+        i.snapshot.status=Status{state:"preparing",message:message.into()};
         Ok(())
     }
-    pub fn finish(&self,app:&AppHandle,result:Result<(),String>){
-        *self.child.lock().unwrap()=None;self.stage.lock().unwrap().clear();
-        let cancelled=self.cancelled.load(Ordering::SeqCst);
-        let (state,msg)=if cancelled{("idle","Cancelled".to_owned())}else{match result{Ok(())=>("idle","Ready".to_owned()),Err(e)=>("error",e)}};
-        self.busy.store(false,Ordering::SeqCst);status(app,state,msg);
+    pub fn cancel(&self){
+        let mut i=self.inner.lock().unwrap();
+        if !i.snapshot.busy{return;}
+        i.cancelled=true;i.restart=false;i.snapshot.stopping=true;
+        i.snapshot.can_skip=false;i.snapshot.can_restart=false;
+        i.snapshot.status.message="Stopping current operation…".into();
     }
-    fn check(&self)->Result<(),String>{if self.cancelled.load(Ordering::SeqCst){Err("Cancelled".into())}else{Ok(())}}
+    pub fn skip_warm(&self)->Result<(),String>{
+        let mut i=self.inner.lock().unwrap();
+        if i.stage!="warm" || !i.snapshot.can_skip || i.cancelled{return Err("Pipeline warm-up is no longer active.".into());}
+        i.skip=true;i.snapshot.can_skip=false;
+        i.snapshot.status.message="Skipping pipeline warm-up…".into();
+        Ok(())
+    }
+    pub fn restart(&self)->Result<(),String>{
+        let mut i=self.inner.lock().unwrap();
+        if !i.snapshot.can_restart || i.stage!="run" || i.cancelled{return Err("The game is not running.".into());}
+        i.restart=true;i.snapshot.stopping=true;i.snapshot.can_restart=false;
+        i.snapshot.status.message="Restarting the game…".into();Ok(())
+    }
+    pub fn take_restart(&self)->bool{
+        let mut i=self.inner.lock().unwrap();
+        if i.cancelled || !i.restart{return false;}
+        i.restart=false;i.snapshot.stopping=false;i.snapshot.status=Status{state:"preparing",message:"Restarting the game".into()};
+        i.snapshot.progress=None;true
+    }
+    pub fn finish(&self,app:&AppHandle,result:Result<(),String>){
+        let mut i=self.inner.lock().unwrap();
+        if let Some(mut c)=i.child.take(){let _=c.kill();let _=c.wait();}
+        let status=if i.cancelled {Status{state:"idle",message:"Cancelled".into()}} else {
+            match result{Ok(())=>Status{state:"idle",message:"Ready".into()},Err(e)=>Status{state:"error",message:e}}
+        };
+        *i=Inner::default();i.snapshot.status=status;
+        drop(i);let _=app.emit("run-changed",());
+    }
+    fn check(&self)->Result<(),String>{
+        if self.inner.lock().unwrap().cancelled{Err("Cancelled".into())}else{Ok(())}
+    }
+    fn stage(&self,app:&AppHandle,stage:&str,detail:&str)->Result<(),String>{
+        let mut i=self.inner.lock().unwrap();
+        if i.cancelled{return Err("Cancelled".into());}
+        i.stage=stage.into();i.skip=false;
+        i.snapshot.can_skip=stage=="warm";i.snapshot.can_restart=false;
+        i.snapshot.status=Status{state:"preparing",message:detail.into()};
+        i.snapshot.progress=Some(Progress{stage:stage.into(),detail:detail.into(),current:0,total:0});
+        drop(i);let _=app.emit("run-changed",());Ok(())
+    }
+    fn progress(&self,stage:&str,detail:&str,current:u64,total:u64){
+        let mut i=self.inner.lock().unwrap();
+        if i.stage==stage && !i.cancelled && !i.skip && !i.restart{
+            i.snapshot.progress=Some(Progress{stage:stage.into(),detail:detail.into(),current,total});
+        }
+    }
 }
-fn status(app:&AppHandle,state:&'static str,message:String){let _=app.emit("status",Status{state,message});}
-fn progress(app:&AppHandle,stage:&str,detail:&str,current:u64,total:u64){let _=app.emit("progress",Progress{stage:stage.into(),detail:detail.into(),current,total});}
 fn command(engine:&Path,env:&BTreeMap<String,String>)->Command{
     let mut c=Command::new(engine);
     c.current_dir(engine.parent().unwrap_or(engine)).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (key,_) in std::env::vars_os(){if key.to_string_lossy().to_ascii_uppercase().starts_with("VICTORY_"){c.env_remove(key);}}
+    for(key,_)in std::env::vars_os(){if key.to_string_lossy().to_ascii_uppercase().starts_with("VICTORY_"){c.env_remove(key);}}
     c.envs(env);c
 }
-fn process(app:&AppHandle,run:&Run,engine:&Path,args:&[&str],env:&BTreeMap<String,String>,log:&Path,stage:&str,priority:&str)->Result<(),String>{
-    run.check()?;
-    *run.stage.lock().unwrap()=stage.into();
-    progress(app,stage,"Starting",0,0);
+fn process(app:&AppHandle,run:&Arc<Run>,engine:&Path,args:&[&str],env:&BTreeMap<String,String>,log:&Path,stage:&str,priority:&str)->Result<(),String>{
+    let title=match stage{"shaders"=>"Translating shaders","warm"=>"Compiling pipelines","agility"=>"Installing Direct3D 12 runtime",_=>"Starting game"};
+    run.stage(app,stage,title)?;
     let writer=Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(log).map_err(err)?));
     writeln!(writer.lock().unwrap(),"> victory.exe {}",args.join(" ")).map_err(err)?;
-    let mut c=command(engine,env).args(args).spawn().map_err(err)?;
-    if stage=="run" {
-        use windows::Win32::{Foundation::HANDLE,System::Threading::{SetPriorityClass,ABOVE_NORMAL_PRIORITY_CLASS,HIGH_PRIORITY_CLASS,NORMAL_PRIORITY_CLASS}};
-        let p=match priority{"above"=>ABOVE_NORMAL_PRIORITY_CLASS,"high"=>HIGH_PRIORITY_CLASS,_=>NORMAL_PRIORITY_CLASS};
-        let _=unsafe{SetPriorityClass(HANDLE(c.as_raw_handle()),p)};
-    }
-    let out=c.stdout.take().ok_or("Missing stdout")?;
-    let stderr=c.stderr.take().ok_or("Missing stderr")?;
-    *run.child.lock().unwrap()=Some(c);
-    // Cancellation after spawn is handled by the polling loop, even if stop raced with spawn.
-    let stream=|reader:Box<dyn std::io::Read+Send>,app:AppHandle,writer:Arc<Mutex<File>>,stage:String|{
+    let (out,stderr)={
+        // Stage, cancellation, skip and child publication share one mutex.
+        let mut i=run.inner.lock().unwrap();
+        if i.cancelled{return Err("Cancelled".into());}
+        if stage=="warm" && i.skip {i.stage.clear();i.snapshot.can_skip=false;return Ok(());}
+        let mut c=command(engine,env).args(args).spawn().map_err(|e|format!("Could not start {stage}: {e}; see {}",log.display()))?;
+        if stage=="run"{
+            use windows::Win32::{Foundation::HANDLE,System::Threading::{SetPriorityClass,ABOVE_NORMAL_PRIORITY_CLASS,HIGH_PRIORITY_CLASS,NORMAL_PRIORITY_CLASS}};
+            let p=match priority{"above"=>ABOVE_NORMAL_PRIORITY_CLASS,"high"=>HIGH_PRIORITY_CLASS,_=>NORMAL_PRIORITY_CLASS};
+            let _=unsafe{SetPriorityClass(HANDLE(c.as_raw_handle()),p)};
+            i.snapshot.status=Status{state:"running",message:"Game process running".into()};
+            i.snapshot.progress=None;i.snapshot.can_restart=true;
+        }
+        let out=c.stdout.take().expect("piped stdout");
+        let stderr=c.stderr.take().expect("piped stderr");
+        i.child=Some(c);(out,stderr)
+    };
+    let _=app.emit("run-changed",());
+    let stream=|reader:Box<dyn std::io::Read+Send>,app:AppHandle,writer:Arc<Mutex<File>>,stage:String,run:Arc<Run>|{
         std::thread::spawn(move||{
             let shaders=regex::Regex::new(r"^(\d+) shaders in the cache").unwrap();
             let warm=regex::Regex::new(r"^(\d+) of (\d+),").unwrap();
+            let mut last_error=None;
             for line in BufReader::new(reader).split(b'\n').map_while(Result::ok){
                 let line=String::from_utf8_lossy(&line);
                 let _=writeln!(writer.lock().unwrap(),"{line}");
-                if stage=="shaders" {
-                    if let Some(m)=shaders.captures(&line){let n=m[1].parse::<u64>().unwrap_or(0);progress(&app,"shaders",&format!("{n} shaders in cache"),n,25758);}
-                }else if stage=="warm" {
-                    if let Some(m)=warm.captures(&line){let n=m[1].parse().unwrap_or(0);let total=m[2].parse().unwrap_or(0);progress(&app,"warm",&line,n,total);}
-                }else if stage=="run" {
-                    if line.trim()=="victory-key F1" {
-                        if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.set_focus();}
-                        let _=app.emit("game-key","F1");
-                    } else if line.trim()=="victory-key F2" && engine_is_diag(&app) {
-                        let p=config::dir().join("captures");let _=fs::create_dir_all(&p);let _=fs::write(p.join("go"),"go");
-                    }
+                if let Some(e)=line.trim().strip_prefix("Error: "){last_error=Some(e.chars().take(500).collect::<String>());}
+                match stage.as_str(){
+                    "shaders"=>{if let Some(m)=shaders.captures(&line){let n=m[1].parse::<u64>().unwrap_or(0);run.progress("shaders",&format!("{n} shaders in cache"),n,0);}},
+                    "warm"=>{if let Some(m)=warm.captures(&line){let n=m[1].parse().unwrap_or(0);let total=m[2].parse().unwrap_or(0);run.progress("warm",&line,n,total);}},
+                    "run"=>{
+                        if line.trim()=="victory-key F1"{
+                            if let Some(w)=app.get_webview_window("main"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}
+                            let _=app.emit("game-key","F1");
+                        }else if line.trim()=="victory-key F2" && engine_is_diag(&app){
+                            let p=config::dir().join("captures");
+                            let result=fs::create_dir_all(&p).and_then(|_|fs::write(p.join("go"),"go"));
+                            if let Err(e)=result{let _=app.emit("notice",format!("Capture failed: {e}"));}
+                        }
+                    },
+                    _=>{}
                 }
             }
+            last_error
         })
     };
-    let a=stream(Box::new(out),app.clone(),writer.clone(),stage.into());
-    let b=stream(Box::new(stderr),app.clone(),writer,stage.into());
-    let code=loop {
-        let mut lock=run.child.lock().unwrap();
-        let child=lock.as_mut().expect("active child");
-        if run.cancelled.load(Ordering::SeqCst) || (stage=="warm" && run.skip.load(Ordering::SeqCst)){let _=child.kill();}
-        if let Some(code)=child.try_wait().map_err(err)?{*lock=None;break code;}
-        drop(lock);std::thread::sleep(Duration::from_millis(100));
+    let a=stream(Box::new(out),app.clone(),writer.clone(),stage.into(),run.clone());
+    let b=stream(Box::new(stderr),app.clone(),writer,stage.into(),run.clone());
+    let (code,skipped,restarted)=loop{
+        let mut i=run.inner.lock().unwrap();
+        let kill=i.cancelled || (stage=="warm" && i.skip) || (stage=="run" && i.restart);
+        let child=i.child.as_mut().expect("active child");
+        if kill{let _=child.kill();}
+        let waited=child.try_wait();
+        match waited{
+            Ok(Some(code))=>{
+                i.child=None;let skipped=stage=="warm"&&i.skip;let restarted=stage=="run"&&i.restart;
+                i.stage.clear();i.snapshot.can_skip=false;i.snapshot.can_restart=false;
+                break (Ok(code),skipped,restarted);
+            },
+            Err(e)=>{
+                let _=child.kill();let _=child.wait();i.child=None;i.stage.clear();
+                i.snapshot.can_skip=false;i.snapshot.can_restart=false;
+                break (Err(err(e)),false,false);
+            },
+            Ok(None)=>{}
+        }
+        drop(i);std::thread::sleep(Duration::from_millis(80));
     };
-    let _=a.join();let _=b.join();
-    // Clear the stage before a following command can spawn.
-    run.stage.lock().unwrap().clear();
+    let last_a=a.join().ok().flatten();let last_b=b.join().ok().flatten();
     run.check()?;
-    if code.success() || (stage=="warm" && run.skip.load(Ordering::SeqCst)){Ok(())}
-    else{Err(format!("{stage} failed ({code}); see {}",log.display()))}
+    let code=code?;
+    if code.success()||skipped||restarted {Ok(())}
+    else{
+        let detail=last_b.or(last_a).map(|s|format!(": {s}")).unwrap_or_default();
+        Err(format!("{stage} failed ({code}){detail}; log: {}",log.display()))
+    }
 }
 fn engine_is_diag(app:&AppHandle)->bool{
     let state=app.state::<crate::AppState>();let c=state.cfg.lock().unwrap();get(&c,"build")=="diag"
 }
-pub fn agility(app:&AppHandle,run:&Run,here:&Path)->Result<(),String>{
+pub fn agility(app:&AppHandle,run:&Arc<Run>,here:&Path)->Result<(),String>{
     fs::create_dir_all(config::logs()).map_err(err)?;
-    status(app,"preparing","Installing Microsoft Direct3D 12 runtime".into());
     process(app,run,&here.join("victory.exe"),&["get-d3d12"],&BTreeMap::new(),&config::logs().join("get-d3d12.log"),"agility","normal")?;
     if !here.join("D3D12").join("D3D12Core.dll").is_file(){return Err("Microsoft runtime is still missing.".into());}
     Ok(())
 }
 fn stamp(engine:&Path,game:&Path,env:&BTreeMap<String,String>)->Result<String,String>{
     let mut h=Sha256::new();
-    let m=fs::metadata(engine).map_err(err)?;
-    h.update(m.len().to_le_bytes());h.update(format!("{:?}",m.modified().map_err(err)?).as_bytes());h.update(game.to_string_lossy().as_bytes());
+    // Distinguish files in the same folder and changes to either executable.
+    for p in [engine,game]{
+        let m=fs::metadata(p).map_err(err)?;
+        h.update(p.to_string_lossy().as_bytes());h.update([0]);h.update(m.len().to_le_bytes());
+        h.update(format!("{:?}",m.modified().map_err(err)?).as_bytes());h.update([0]);
+    }
     for(k,v)in env{if !config::NOT_OF_SHADERS.contains(&k.as_str()){h.update(k.as_bytes());h.update([0]);h.update(v.as_bytes());h.update([0]);}}
     Ok(format!("{:x}",h.finalize()))
 }
-pub fn play(app:&AppHandle,run:&Run,c:&Config,specs:&Specs,here:&Path)->Result<(),String>{
+fn has_cache(env:&BTreeMap<String,String>)->bool{
+    env.get("VICTORY_CACHE_DIR").is_some_and(|p|fs::read_dir(Path::new(p).join("shaders")).is_ok_and(|mut d|d.next().is_some()))
+}
+pub fn play(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path)->Result<(),String>{
     let exe=Path::new(get(c,"game_exe"));let folder=exe.parent().ok_or("Invalid game path")?;
     let engine=here.join(if get(c,"build")=="diag"{"victory-diag.exe"}else{"victory.exe"});
     fs::create_dir_all(config::logs()).map_err(err)?;
-    if !config::controls().exists(){config::atomic_write(&config::controls(),config::DEFAULT_CONTROLS)?;}
+    // The engine uses its own defaults if controls.txt is absent. Never race a live save.
     let env=config::environment(c,specs,exe);let mut tools=env.clone();
     if specs.gpu.as_ref().is_none_or(|g|g.vendor!="AMD"){tools.insert("VICTORY_HOST_WAVE".into(),"32".into());}
     let stamp_file=config::dir().join("nightfox-prepared.txt");
-    let key=stamp(&engine,folder,&tools)?;
+    let key=stamp(&engine,exe,&tools)?;
     let prep=config::logs().join("nightfox-prepare.log");fs::write(&prep,"").map_err(err)?;
-    status(app,"preparing","Preparing your game".into());
-    if fs::read_to_string(&stamp_file).unwrap_or_default()!=key {
+    if fs::read_to_string(&stamp_file).unwrap_or_default()!=key || !has_cache(&tools){
         process(app,run,&engine,&["shaders",&folder.to_string_lossy()],&tools,&prep,"shaders","normal")?;
+        run.check()?;
         config::atomic_write(&stamp_file,&key)?;
     }
-    // Warm-up failures are logged and surfaced rather than silently running.
     process(app,run,&engine,&["warm"],&tools,&prep,"warm","normal")?;
     run.check()?;
-    let mut old:Vec<_>=fs::read_dir(config::logs()).map_err(err)?.flatten().map(|e|e.path()).filter(|p|p.file_name().is_some_and(|n|n.to_string_lossy().starts_with("nightfox-run-"))).collect();
+    let mut old:Vec<_>=fs::read_dir(config::logs()).map_err(err)?.flatten().map(|e|e.path()).filter(|p|p.is_file()&&p.file_name().is_some_and(|n|n.to_string_lossy().starts_with("nightfox-run-"))).collect();
     old.sort();let count=old.len().saturating_sub(7);for p in old.into_iter().take(count){let _=fs::remove_file(p);}
     let _=fs::remove_file(config::dir().join("captures").join("go"));
-    let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_secs();
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_millis();
     let log=config::logs().join(format!("nightfox-run-{now}.log"));
     let console=if get(c,"resolution")=="1080"{"series-s"}else{"series-x"};
-    status(app,"running","Game process running".into());
     process(app,run,&engine,&["run",&exe.to_string_lossy(),"--console",console,"--execute"],&env,&log,"run",get(c,"priority"))
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn one_operation_at_a_time(){
+        let run=Run::default();assert!(!run.busy());run.begin("Preparing").unwrap();assert!(run.begin("Again").is_err());
+        run.cancel();assert!(run.snapshot().stopping);assert!(run.check().is_err());assert!(run.restart().is_err());
+    }
+    #[test]fn skip_is_scoped_to_warm(){
+        let run=Run::default();run.begin("Preparing").unwrap();assert!(run.skip_warm().is_err());
+        {let mut i=run.inner.lock().unwrap();i.stage="warm".into();i.snapshot.can_skip=true;}
+        run.skip_warm().unwrap();assert!(run.skip_warm().is_err());assert!(!run.snapshot().can_skip);
+        run.cancel();assert!(run.check().is_err());
+    }
+    #[test]fn shader_stamp_distinguishes_game_files(){
+        let dir=tempfile::tempdir().unwrap();let e=dir.path().join("engine");let a=dir.path().join("a");let b=dir.path().join("b");
+        for p in [&e,&a,&b]{fs::write(p,"same").unwrap();}
+        assert_ne!(stamp(&e,&a,&BTreeMap::new()).unwrap(),stamp(&e,&b,&BTreeMap::new()).unwrap());
+        assert!(!has_cache(&BTreeMap::new()));
+    }
 }

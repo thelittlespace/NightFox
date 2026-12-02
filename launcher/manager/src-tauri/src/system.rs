@@ -96,3 +96,13 @@ pub fn rtx_series(specs: &Specs) -> u32 {
         suffix.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok()
     }).unwrap_or(0) / 1000
 }
+
+/// Windows reports 2=enabled, 1=disabled; absent/default is unknown.
+pub fn hags()->Option<bool>{
+    let key=RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers").ok()?;
+    match key.get_value::<u32,_>("HwSchMode").ok()?{1=>Some(false),2=>Some(true),_=>None}
+}
+pub fn available_commit_mb()->u64{
+    let mut status=MEMORYSTATUSEX{dwLength:std::mem::size_of::<MEMORYSTATUSEX>() as u32,..Default::default()};
+    unsafe{GlobalMemoryStatusEx(&mut status)}.map(|_|status.ullAvailPageFile/(1024*1024)).unwrap_or(0)
+}
