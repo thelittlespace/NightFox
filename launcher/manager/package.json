@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "app": "tauri dev",
     "release": "tauri build --no-bundle",
-    "test": "node --experimental-strip-types --test tests/ui-logic.test.ts tests/motion.test.ts tests/controls.test.ts tests/workspace.test.ts"
+    "test": "node --experimental-strip-types --test tests/ui-logic.test.ts tests/motion.test.ts tests/controls.test.ts tests/workspace.test.ts tests/preferences.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

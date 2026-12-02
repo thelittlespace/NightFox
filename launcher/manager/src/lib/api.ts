@@ -7,7 +7,7 @@ export type RunSnapshot = {busy:boolean;status:Status;progress:Progress|null;can
 export const api = {
  state:()=>invoke<View>("state"), set:(key:string,value:string)=>invoke<View>("save_setting",{key,value}),
  path:(kind:string,path:string)=>invoke<View>("set_path",{kind,path}),resetCache:()=>invoke<View>("reset_cache_path"),
- recommended:()=>invoke<View>("recommended"),controls:()=>invoke<string>("get_controls"),
+ recommended:()=>invoke<View>("recommended"),resetGraphics:(scope:string)=>invoke<View>("reset_graphics",{scope}),backupSettings:()=>invoke<string>("backup_settings"),controls:()=>invoke<string>("get_controls"),
  saveControls:(text:string)=>invoke<void>("save_controls",{text}),defaults:()=>invoke<string>("default_controls"),
  folder:(kind:string)=>invoke<void>("open_folder",{kind}),preload:()=>invoke<void>("force_preload"),
  start:(acceptMemory:boolean)=>invoke<void>("start",{acceptMemory}),stop:()=>invoke<void>("stop"),restart:()=>invoke<void>("restart"),

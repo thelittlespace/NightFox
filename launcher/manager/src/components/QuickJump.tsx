@@ -3,7 +3,7 @@ import {motion} from "motion/react";
 import {Search,ArrowRight,CornerDownLeft,X} from "lucide-react";
 import {filterTargets,type Jump} from "../lib/workspace";
 
-export function QuickJump({onChoose,onClose,motionOn}:{onChoose:(target:Jump)=>void;onClose:()=>void;motionOn:boolean}){
+export function QuickJump({onChoose,onClose,motionOn,spatial}:{onChoose:(target:Jump)=>void;onClose:()=>void;motionOn:boolean;spatial:boolean}){
  const ref=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null);
  const [query,setQuery]=useState(""),[index,setIndex]=useState(0);
  const results=filterTargets(query);const selected=Math.min(index,Math.max(0,results.length-1));
@@ -14,7 +14,7 @@ export function QuickJump({onChoose,onClose,motionOn}:{onChoose:(target:Jump)=>v
   return()=>{if(dialog?.open)dialog.close();if(previous?.isConnected)previous.focus({preventScroll:true});};
  },[]);
  useEffect(()=>{document.getElementById("quick-option-"+selected)?.scrollIntoView({block:"nearest"});},[selected]);
- return <motion.dialog ref={ref} className="cas-dialog native-dialog quick-dialog" aria-label="Quick jump" initial={motionOn?{opacity:0,scale:.97,y:10}:false} animate={{opacity:1,scale:1,y:0}} transition={{duration:motionOn ? .18 : 0,ease:[.16,1,.3,1]}}
+ return <motion.dialog ref={ref} className="cas-dialog native-dialog quick-dialog" aria-label="Quick jump" initial={motionOn?{opacity:0,scale:spatial ? .96 : 1,y:spatial?12:0}:false} animate={{opacity:1,scale:1,y:0}} transition={{duration:motionOn ? .18 : 0,ease:[.16,1,.3,1]}}
    onCancel={e=>{e.preventDefault();onClose();}}>
   <div className="quick-heading"><Search size={20}/><input ref={input} value={query} aria-label="Search NightFox" placeholder="Jump to a setting or page…" role="combobox" aria-expanded="true" aria-controls="quick-results" aria-activedescendant={results.length?"quick-option-"+selected:undefined} autoComplete="off"
     onChange={e=>{setQuery(e.target.value);setIndex(0);}}

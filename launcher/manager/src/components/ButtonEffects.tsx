@@ -13,8 +13,8 @@ export function ButtonEffects() {
       if (event.type === "click" && event.detail !== 0) return;
       if (event.type === "pointerdown" && (event as PointerEvent).button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
-      const button = target?.closest<HTMLButtonElement>(".page button, .launcher-rail button, .cas-dialog button, .runtime-bar button");
-      if (!button || button.disabled || button.closest(".reduced,.runtime-busy,.motion-inactive") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const button = target?.closest<HTMLButtonElement>(".page button, .launcher-rail button, .cas-dialog button, .runtime-bar button, .title-tools button");
+      if (!button || button.disabled || button.closest(".reduced,.motion-balanced,.runtime-busy,.motion-inactive") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const rect = button.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       remove(button);

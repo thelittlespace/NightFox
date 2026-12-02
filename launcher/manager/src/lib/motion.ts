@@ -22,14 +22,32 @@ export function canAnimate(enabled: boolean, busy: boolean, hidden: boolean, foc
 
 export type MotionMode = "cinematic" | "balanced" | "off";
 export function motionMode(value:string|null):MotionMode{
-  return value==="off"?"off":value==="cinematic"?"cinematic":"balanced";
+  return value==="off"?"off":value==="cinematic"||value==="full"?"cinematic":"balanced";
+}
+/** Separate feature gates, not just different particle densities. */
+export function motionFeatures(mode:MotionMode,active:boolean){
+  return {
+    ambient:mode==="cinematic"&&active,
+    spatial:mode==="cinematic"&&active,
+    transitions:active&&mode!=="off",
+    duration:active?(mode==="cinematic" ? .26 : mode==="balanced" ? .12 : 0):0,
+  };
 }
 export function sceneBudget(mode:MotionMode,width:number,height:number,dpr:number){
   const area=Math.max(0,width)*Math.max(0,height);
-  if(mode==="off"||area===0)return {fps:0,count:0,ratio:1,depth:0};
-  const cinematic=mode==="cinematic";
-  return {fps:cinematic?60:30,count:Math.min(cinematic?64:36,Math.max(12,Math.floor(area/(cinematic?22000:38000)))),
-    ratio:clamp(dpr||1,1,cinematic?1.5:1.15),depth:cinematic?1:0.65};
+  if(mode!=="cinematic"||area===0)return {fps:0,count:0,ratio:1,depth:0};
+  return {fps:60,count:Math.min(96,Math.max(24,Math.floor(area/13500))),
+    ratio:clamp(dpr||1,1,1.5),depth:1};
+}
+/** Slow continuous motion, even while the pointer is stationary. */
+export function coastOffset(elapsed:number,x:number,y:number){
+ const t=Number.isFinite(elapsed)?Math.max(0,elapsed):0;
+ const px=clamp(x,-1,1),py=clamp(y,-1,1);
+ return {
+  skyX:Math.sin(t*.15)*3+px*9,skyY:Math.cos(t*.11)*2+py*5,
+  palmX:Math.sin(t*.12+.8)*4+px*19,palmY:Math.sin(t*.09)*2+py*10,
+  lightX:px*34,lightY:py*22,
+ };
 }
 export function frameStep(now:number,last:number,fps:number){
   if(!Number.isFinite(now)||fps<=0)return {draw:false,dt:0};

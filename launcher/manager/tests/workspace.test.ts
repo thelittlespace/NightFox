@@ -7,6 +7,8 @@ test("quick jump reaches all pages and graphic categories without executing acti
  assert.equal(filterTargets("fps")[0]?.tab,"performance");
  assert.equal(filterTargets("steuerung")[0]?.page,"controls");
  assert.equal(filterTargets("log fehler")[0]?.page,"system");
+ assert.equal(filterTargets("animationen voll")[0]?.section,"appearance");
+ assert.equal(filterTargets("backup config")[0]?.section,"maintenance");
  assert.deepEqual(filterTargets("not a real page"),[]);
  assert.equal(new Set(quickTargets.map(t=>t.id)).size,quickTargets.length);
 });

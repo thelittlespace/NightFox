@@ -192,6 +192,40 @@ fn parse(text:&str,specs:&Specs)->Config {
     c
 }
 pub fn defaults(specs:&Specs)->Config { parse("",specs) }
+
+/// A scoped reset preserves library paths, save selection, controls and expert overrides.
+/// The compatibility preset is deliberately conservative, not a performance guarantee.
+pub fn reset_graphics(c:&mut Config,specs:&Specs,scope:&str)->Result<(),String>{
+    let low=specs.gpu.as_ref().is_none_or(|g|g.vram_mb<11264);
+    let recommended_resolution=if low{"1080"}else{"1440"};
+    let dlss=if dlss_ready(c,specs){"balanced"}else{"off"};
+    let values:Vec<(&str,&str)>=match scope{
+        "display"=>vec![("resolution",recommended_resolution),("display",if get(c,"framegen")=="lossless"{"windowed"}else{"fullscreen"}),("water","light"),("ambient","0.8")],
+        "upscaling"=>vec![("dlss",dlss),("dlss_preset","default"),("framegen","0"),("mfg_unlocker","0"),("mfg_loader","direct"),("mfg_game_unlock","0")],
+        "performance"=>vec![("fps","title"),("vram","auto"),("textures","auto")],
+        "compatibility"=>vec![("resolution","1080"),("display","fullscreen"),("water","light"),("ambient","0.8"),
+            ("dlss","off"),("dlss_preset","default"),("framegen","0"),("mfg_unlocker","0"),("mfg_loader","direct"),("mfg_game_unlock","0"),
+            ("fps","title"),("vram","auto"),("textures","auto")],
+        _=>return Err("Unknown graphics reset scope.".into()),
+    };
+    for (key,value) in values{c.insert(key.into(),value.into());}
+    if scope=="display"{normalize_change(c,"resolution");normalize_change(c,"display");}
+    Ok(())
+}
+/// Save a new local snapshot without overwriting existing files or game data.
+pub fn backup_settings(c:&Config)->Result<PathBuf,String>{
+    let text=read_controls()?;
+    backup_settings_to(c,&text,&dir().join("backups"))
+}
+fn backup_settings_to(c:&Config,text:&str,root:&Path)->Result<PathBuf,String>{
+    fs::create_dir_all(root).map_err(err)?;
+    let backup=tempfile::Builder::new().prefix("settings-").tempdir_in(root).map_err(err)?;
+    let raw=c.iter().map(|(k,v)|format!("{k}={}\n",encode(v))).collect::<String>();
+    atomic_write(&backup.path().join("launcher.ini"),&raw)?;
+    atomic_write(&backup.path().join("controls.txt"),text)?;
+    Ok(backup.keep())
+}
+
 pub fn save(c: &Config) -> Result<(),String> {
     fs::create_dir_all(dir()).map_err(err)?;
     let value = c.iter().map(|(k,v)| format!("{k}={}\n", encode(v))).collect::<String>();
@@ -480,6 +514,29 @@ mod tests {
                 }
             }
         }
+    }
+    #[test] fn settings_backup_is_unique_and_keeps_saved_content(){
+        let d=tempfile::tempdir().unwrap();
+        let c=Config::from([("profile".into(),"3".into()),("resolution".into(),"1440".into())]);
+        let a=backup_settings_to(&c,"a 0D 20\n",d.path()).unwrap();
+        let b=backup_settings_to(&c,"a 41 20\n",d.path()).unwrap();
+        assert_ne!(a,b);
+        assert!(fs::read_to_string(a.join("launcher.ini")).unwrap().contains("profile=3"));
+        assert_eq!(fs::read_to_string(a.join("controls.txt")).unwrap(),"a 0D 20\n");
+        assert_eq!(fs::read_to_string(b.join("controls.txt")).unwrap(),"a 41 20\n");
+    }
+    #[test] fn graphics_resets_preserve_paths_and_disable_optional_mods(){
+        let specs=Specs{cpu:"test".into(),threads:8,ram_mb:32768,gpu:None,os:"test".into(),os_build:26000};
+        let mut c=defaults(&specs);
+        for(k,v)in [("profile","3"),("game_exe",r"C:\Game\game.exe"),("cache_dir",r"D:\Cache"),("extra","THIN=1"),("streamline_dir",r"C:\SDK"),("framegen","3"),("mfg_unlocker","1"),("mfg_game_unlock","1"),("fps","60")]{c.insert(k.into(),v.into());}
+        reset_graphics(&mut c,&specs,"performance").unwrap();
+        assert_eq!(get(&c,"fps"),"title");assert_eq!(get(&c,"framegen"),"3");
+        reset_graphics(&mut c,&specs,"compatibility").unwrap();
+        assert_eq!(get(&c,"framegen"),"0");assert_eq!(get(&c,"dlss"),"off");assert_eq!(get(&c,"mfg_unlocker"),"0");assert_eq!(get(&c,"mfg_game_unlock"),"0");
+        assert_eq!(get(&c,"profile"),"3");assert_eq!(get(&c,"game_exe"),r"C:\Game\game.exe");assert_eq!(get(&c,"cache_dir"),r"D:\Cache");assert_eq!(get(&c,"extra"),"THIN=1");assert_eq!(get(&c,"streamline_dir"),r"C:\SDK");
+        let before=c.clone();assert!(reset_graphics(&mut c,&specs,"bad").is_err());assert_eq!(before,c);
+        c.insert("framegen".into(),"lossless".into());
+        reset_graphics(&mut c,&specs,"display").unwrap();assert_eq!(get(&c,"display"),"windowed");
     }
     #[test] fn setting_validation() {
         assert!(validate_setting("resolution","3440").is_ok());

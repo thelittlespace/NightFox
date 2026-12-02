@@ -10,13 +10,13 @@ export function GlowCard({children,className="",beam=false,onClick}:{children:Re
  useEffect(()=>()=>{if(frame.current)cancelAnimationFrame(frame.current);},[]);
  const move=useCallback((event:PointerEvent<HTMLDivElement>)=>{
   const el=ref.current;
-  if(!el||event.pointerType==="touch"||el.closest(".reduced,.runtime-busy,.motion-inactive")){leave();return;}
+  if(!el||event.pointerType==="touch"||el.closest(".reduced,.motion-balanced,.runtime-busy,.motion-inactive")){leave();return;}
   const rect=el.getBoundingClientRect();
   target.current={x:Math.max(0,Math.min(rect.width,event.clientX-rect.left)),y:Math.max(0,Math.min(rect.height,event.clientY-rect.top))};
   if(frame.current)return;
   frame.current=requestAnimationFrame(()=>{
     frame.current=0;const card=ref.current;
-    if(!card||card.closest(".reduced,.runtime-busy,.motion-inactive")){leave();return;}
+    if(!card||card.closest(".reduced,.motion-balanced,.runtime-busy,.motion-inactive")){leave();return;}
     card.style.setProperty("--gx",target.current.x+"px");card.style.setProperty("--gy",target.current.y+"px");card.dataset.highlight="true";
   });
  },[leave]);

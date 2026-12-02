@@ -752,3 +752,90 @@ kbd{font:10px "Segoe UI",sans-serif;border:1px solid #82739f70;border-radius:4px
 .binding-warning{padding:9px 11px;border:1px solid #b78a5a70;background:#3c292c75;border-radius:8px;color:var(--warn);font-size:12px;}
 .binding-warning summary{cursor:pointer;}
 .binding-warning p{padding:6px 0 0;font-size:11px;overflow-wrap:anywhere;}
+
+
+/* NightFox control center and deliberately different motion profiles. */
+.settings-sections{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:16px;}
+.settings-sections button{position:relative;isolation:isolate;display:flex;align-items:center;text-align:left;gap:10px;padding:12px 10px;min-height:66px;min-width:0;border:1px solid #82739f65;border-radius:12px;background:#16182bd9;color:var(--dim);}
+.settings-sections button>svg{flex:none;color:#bba3ed;z-index:1;}
+.settings-sections button>span:not(.settings-section-selection){display:grid;gap:3px;min-width:0;z-index:1;}
+.settings-sections button strong{font-size:12px;line-height:1.35;color:var(--fg);}
+.settings-sections button small{font-size:10px;line-height:1.35;overflow-wrap:anywhere;}
+.settings-sections button[aria-pressed="true"]{border-color:#b596d5;color:#e3c9f5;}
+.settings-section-selection{position:absolute;inset:0;border-radius:11px;background:linear-gradient(125deg,#6150988c,#49365d90,#27435d62);box-shadow:inset 0 2px #ef91d180;pointer-events:none;}
+.settings-section-content{min-width:0;}
+.settings-section-content .panel-pad{margin-left:0;margin-right:0;}
+.settings-reset-row{padding-top:12px;border-top:1px solid #a494c133;}
+.appearance-panel .between{align-items:flex-start;}
+.motion-experience button{padding:10px 10px 13px;overflow:hidden;}
+.motion-experience .mode-art{display:block;position:relative;height:90px;padding:0;border:1px solid #ae91ce55;border-radius:9px;overflow:hidden;background:linear-gradient(110deg,#16152d22,#221c3935),url("./assets/coast-palms.svg") center 66%/cover,url("./assets/nightfox-coast.svg") center 66%/cover,#25213d;}
+.motion-experience .mode-art>svg{position:absolute;right:9px;bottom:9px;top:auto;color:#f0d7ff;filter:drop-shadow(0 1px 5px #090a1e);}
+.mode-art-moon,.mode-art-spark{position:absolute;pointer-events:none;opacity:0;}
+.mode-art-moon{inset:-40% -20%;background:radial-gradient(ellipse at 68% 34%,#f2a4df56,transparent 39%);}
+.mode-art-spark{inset:0;background:radial-gradient(circle at 30% 23%,#eacaff 0 1px,transparent 2px),radial-gradient(circle at 55% 18%,#77dfec 0 1px,transparent 2px),radial-gradient(circle at 81% 39%,#eacaff 0 1px,transparent 2px);}
+.mode-art-cinematic .mode-art-moon,.mode-art-cinematic .mode-art-spark{opacity:.7;}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .mode-art-cinematic .mode-art-spark{animation:preview-drift 4s ease-in-out infinite alternate;}
+@keyframes preview-drift{from{transform:translateY(3px);opacity:.35}to{transform:translateY(-5px);opacity:1}}
+.motion-experience button .mode-title{padding:7px 20px 0 2px;font-size:13px;}
+.motion-experience button .mode-check{position:absolute;right:12px;top:111px;color:#c6a9f6;}
+.motion-experience button small{padding:0 2px;font-size:11px;line-height:1.5;}
+.motion-comparison{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 13px;border-top:1px solid #a494c133;margin-top:16px;padding-top:13px;font-size:12px;color:var(--dim);}
+.motion-comparison strong{font-size:12px;color:var(--fg);text-align:right;}
+.switch-control{position:relative;display:inline-flex;align-items:center;width:44px;height:26px;flex:none;}
+.switch-control input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer;z-index:2;}
+.switch-control span{display:block;width:44px;height:25px;border:1px solid #a494c180;border-radius:20px;background:#14152d;transition:background .15s ease;}
+.switch-control span::after{content:"";position:absolute;left:4px;top:5px;width:16px;height:16px;border-radius:50%;background:#c9bddc;transition:transform .18s var(--ease);}
+.switch-control input:checked+span{background:#7254b4;border-color:#c3a4eb;}
+.switch-control input:checked+span::after{transform:translateX(19px);background:#f6eeff;}
+.switch-control input:focus-visible+span{outline:2px solid var(--cyan);outline-offset:3px;}
+.density-compact .page{padding-top:14px;padding-bottom:18px;}
+.density-compact .page-heading{margin-bottom:13px;}
+.density-compact .panel-pad>.glow-card-body{padding:13px 15px;}
+.density-compact .panel-pad{margin-bottom:10px;}
+.density-compact .setting-row{padding-block:8px;gap:10px;}
+.density-compact .setting-row p{margin-bottom:2px;font-size:12px;}
+.density-compact .settings-sections button{min-height:52px;padding:9px 8px;}
+.scenery-muted .coast-vignette{background:linear-gradient(#10102465,#1010247a);}
+.scenery-high-contrast .coast-vignette{background:#101024bd;}
+.scenery-high-contrast .glow-card{background:#202139f5;backdrop-filter:none;}
+.scenery-high-contrast .launch-card{background-color:#191b32;}
+.scenery-high-contrast .hero-art{background:#14162b8c;}
+/* Full mode: animated depth, soft aurora ribbon and slow fox illumination. */
+.coast-fox-light,.coast-ribbon{position:absolute;inset:0;pointer-events:none;opacity:0;}
+.coast-fox-light{background:radial-gradient(ellipse at 73% 25%,#d19df23b,transparent 22%);mix-blend-mode:screen;}
+.coast-ribbon{inset:-15%;background:radial-gradient(ellipse at 26% 25%,#a063e735,transparent 38%),radial-gradient(ellipse at 70% 37%,#64b4df26,transparent 39%);mix-blend-mode:screen;}
+.motion-cinematic .coast-scene[data-active="true"] .coast-fox-light{animation:fox-sky-breathe 7s ease-in-out infinite alternate;}
+.motion-cinematic .coast-scene[data-active="true"] .coast-ribbon{animation:aurora-ribbon 15s ease-in-out infinite alternate;will-change:transform,opacity;}
+@keyframes fox-sky-breathe{from{opacity:.16}to{opacity:.88}}
+@keyframes aurora-ribbon{0%{transform:translate3d(-4%,1%,0) rotate(-5deg);opacity:.28}100%{transform:translate3d(4%,-2%,0) rotate(5deg);opacity:.8}}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .settings-section-content{animation:settings-arrive .25s cubic-bezier(.16,1,.3,1) both;}
+@keyframes settings-arrive{from{opacity:.2;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .launch-cta{position:relative;overflow:hidden;}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .launch-cta::after{content:"";position:absolute;inset:-40% -50%;background:linear-gradient(110deg,transparent 45%,#fff3 50%,transparent 55%);animation:cta-shine 6s ease-in-out infinite;pointer-events:none;}
+@keyframes cta-shine{0%,30%{transform:translateX(-70%)}65%,100%{transform:translateX(70%)}}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .hero-logo .fox-mark{animation:fox-float 5s ease-in-out infinite alternate;}
+@keyframes fox-float{from{transform:translateY(1px)}to{transform:translateY(-5px)}}
+/* Reduced is not a lower-FPS version of Full. It never schedules a scenic frame. */
+.motion-balanced .coast-stars,.motion-off .coast-stars,.motion-balanced .coast-pointer-light,.motion-off .coast-pointer-light,.motion-balanced .coast-ribbon,.motion-off .coast-ribbon,.motion-balanced .coast-fox-light,.motion-off .coast-fox-light{display:none;}
+.motion-balanced .glow-card-edge,.motion-balanced .glow-card-light,.motion-balanced .glow-card-beam,.motion-balanced .hero-ray::after,.motion-balanced .button-ripple-layer{display:none!important;}
+.motion-balanced *, .motion-balanced *::before,.motion-balanced *::after{animation:none!important;transition-property:color,background-color,border-color,opacity!important;transition-duration:110ms!important;scroll-behavior:auto!important;}
+.motion-balanced .runtime-progress>.indeterminate,.motion-off .runtime-progress>.indeterminate{transform:none!important;}
+.motion-balanced .primary-button:active,.motion-balanced .secondary-button:active,.motion-balanced .text-button:active,.motion-off .primary-button:active,.motion-off .secondary-button:active,.motion-off .text-button:active,.motion-balanced .nav-capsule button:hover svg,.motion-off .nav-capsule button:hover svg,.motion-balanced .text-button:hover svg:last-child,.motion-off .text-button:hover svg:last-child,.motion-balanced .launch-card:hover .launch-cta svg:last-child,.motion-off .launch-card:hover .launch-cta svg:last-child{transform:none!important;}
+.motion-off *, .motion-off *::before,.motion-off *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important;}
+.motion-inactive .coast-ribbon,.motion-inactive .coast-fox-light,.runtime-busy .coast-ribbon,.runtime-busy .coast-fox-light{animation:none!important;opacity:0;}
+@media(max-width:1050px){.settings-sections{grid-template-columns:repeat(2,minmax(0,1fr));}.settings-sections button{min-height:52px;}.motion-experience .mode-art{height:74px;}.motion-experience button .mode-check{top:95px;}}
+@media(max-width:780px){.settings-sections button{gap:7px;padding:9px 7px;}.settings-sections button small{display:none;}.motion-experience button .mode-art{height:90px;}.motion-experience button .mode-check{top:111px;}.appearance-panel .between{flex-wrap:wrap;}}
+
+.hero-orbit{position:absolute;inset:-1%;border:1px solid #e8b3ff35;border-radius:50%;opacity:0;pointer-events:none;z-index:1;}
+.hero-orbit::after{content:"";position:absolute;left:50%;top:-2px;width:4px;height:4px;border-radius:50%;background:#c9ecf4;box-shadow:0 0 9px 3px #77dfec55;}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .hero-orbit{opacity:.64;animation:hero-orbit 16s linear infinite;}
+@keyframes hero-orbit{to{transform:rotate(360deg)}}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .dashboard-grid>.glow-card{animation:dashboard-reveal .38s cubic-bezier(.16,1,.3,1) both;}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .dashboard-grid>.glow-card:nth-child(2){animation-delay:55ms;}
+.motion-cinematic:not(.runtime-busy):not(.motion-inactive) .dashboard-grid>.glow-card:nth-child(3){animation-delay:110ms;}
+@keyframes dashboard-reveal{from{opacity:.2;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.motion-balanced .hero-orbit,.motion-off .hero-orbit,.runtime-busy .hero-orbit,.motion-inactive .hero-orbit{display:none;}
+/* No idle frame work when unfocused. Static progress remains informative. */
+.runtime-busy .coast-sky,.runtime-busy .coast-palms,.motion-inactive .coast-sky,.motion-inactive .coast-palms{transition:none!important;}
+.motion-cinematic.runtime-busy .hero-logo .fox-mark,.motion-cinematic.motion-inactive .hero-logo .fox-mark{animation:none!important;}
+.motion-off .settings-section-content,.motion-off .screen-stage{transform:none!important;opacity:1!important;}

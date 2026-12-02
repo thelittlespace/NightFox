@@ -119,6 +119,23 @@ fn reset_cache_path(s:State<'_,AppState>)->Result<View,String>{
     Ok(view(&s))
 }
 #[tauri::command]
+fn reset_graphics(scope:String,s:State<'_,AppState>)->Result<View,String>{
+    let _gate=s.gate.lock().unwrap();writable(&s)?;
+    if s.run.busy(){return Err("Stop the current operation before resetting graphics.".into());}
+    {
+        let mut c=s.cfg.lock().unwrap();let mut next=c.clone();
+        config::reset_graphics(&mut next,&s.specs,&scope)?;config::save(&next)?;*c=next;
+    }
+    Ok(view(&s))
+}
+#[tauri::command]
+fn backup_settings(s:State<'_,AppState>)->Result<String,String>{
+    let _gate=s.gate.lock().unwrap();writable(&s)?;
+    if s.run.busy(){return Err("Stop the current operation before creating a settings backup.".into());}
+    let path=config::backup_settings(&s.cfg.lock().unwrap())?;
+    Ok(path.to_string_lossy().into())
+}
+#[tauri::command]
 fn recommended(s:State<'_,AppState>)->Result<View,String>{
     let _gate=s.gate.lock().unwrap(); writable(&s)?;
     if s.run.busy(){return Err("Stop the game first.".into());}
@@ -144,9 +161,9 @@ fn open_folder(kind:String,s:State<'_,AppState>)->Result<(),String>{
         "logs"=>config::logs(),"cache"=>{if config::cache_unavailable(&c){return Err("The configured cache folder is unavailable. Select or reset it first.".into());}config::cache(&c)},"game"=>{let exe=Path::new(get(&c,"game_exe"));if !exe.is_file(){return Err("Select a game first.".into());}exe.parent().ok_or("Select a game first")?.into()},
         "saves"=>config::save_dir(&c),
         "mfg"=>mfg::cache().parent().ok_or("No MFG cache")?.to_owned(),
-        "engine"=>engine_dir(),_=>return Err("Unknown folder".into())
+        "engine"=>engine_dir(),"settings"=>config::dir(),"backups"=>config::dir().join("backups"),_=>return Err("Unknown folder".into())
     };
-    if matches!(kind.as_str(),"logs"|"cache"|"saves"|"mfg"){std::fs::create_dir_all(&p).map_err(err)?;}
+    if matches!(kind.as_str(),"logs"|"cache"|"saves"|"mfg"|"settings"|"backups"){std::fs::create_dir_all(&p).map_err(err)?;}
     tauri_plugin_opener::open_path(p,None::<&str>).map_err(err)
 }
 #[tauri::command]
@@ -313,6 +330,6 @@ fn main(){
         .plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
         .manage(AppState{cfg:Mutex::new(cfg),config_error,gate:Mutex::new(()),specs,run:Arc::new(launch::Run::default()),mfg_report:Arc::new(Mutex::new(None))})
         .on_window_event(|window,event|{if let tauri::WindowEvent::CloseRequested{api,..}=event{if window.state::<AppState>().run.busy(){api.prevent_close();let _=window.emit("notice","Stop the current operation before closing NightFox.");}}})
-        .invoke_handler(tauri::generate_handler![state,save_setting,set_path,reset_cache_path,recommended,get_controls,save_controls,default_controls,open_folder,force_preload,start,fetch_agility,import_vip,diagnostic_log,enable_mfg,install_mfg,graphics_probe,stop,restart,skip_warm,open_releases])
+        .invoke_handler(tauri::generate_handler![state,save_setting,set_path,reset_cache_path,reset_graphics,backup_settings,recommended,get_controls,save_controls,default_controls,open_folder,force_preload,start,fetch_agility,import_vip,diagnostic_log,enable_mfg,install_mfg,graphics_probe,stop,restart,skip_warm,open_releases])
         .run(tauri::generate_context!()).expect("NightFox Manager");
 }
