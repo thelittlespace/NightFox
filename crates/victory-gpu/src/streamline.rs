@@ -797,7 +797,13 @@ pub fn adopt_mfg_winmm_proxy(path: &Path) -> Result<(), String> {
     let name = wide(&path);
     // SAFETY: NUL-terminated absolute path. This borrows an existing module;
     // it does not search for or load a DLL and does not change its refcount.
-    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    let mut module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        // Windows can normalize the module path differently. Borrow by name
+        // only as a fallback; the canonical path check below remains required.
+        let basename = wide(Path::new("winmm.dll"));
+        module = unsafe { GetModuleHandleW(basename.as_ptr()) };
+    }
     if module.is_null() {
         return Err("The local winmm.dll was not loaded by Windows. The WinMM method cannot be used; select Direct DLL loading instead.".into());
     }

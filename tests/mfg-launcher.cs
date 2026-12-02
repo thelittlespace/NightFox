@@ -123,6 +123,33 @@ namespace NightFox
             Assert(Settings.FrameGenerationProblem(selected, ada, nativeEnv) == null, "RTX 40 rejected 2x");
             selected.Set("extra", "NIGHTFOX_MFG_WINMM_PROXY=1");
             Assert(!Settings.Environment_(selected, turing, false).ContainsKey("VICTORY_MFG_WINMM_PROXY"), "Internal proxy flag can be set by advanced options");
+            Store profile = new Store();
+            profile.Set("dlss", "off");
+            Assert(profile.Get("mfg_unlocker", "0") == "0", "Fresh profile opted in without consent");
+            Settings.ConfigureMfgProfile(profile, turing, true);
+            Assert(profile.Get("framegen", "") == "1" && profile.Get("dlss", "") == "balanced" &&
+                profile.Get("resolution", "") == "1080" && Settings.GameFgUnlock(profile, turing), "Recommended MFG profile incomplete");
+            profile.Set("framegen", "4");
+            Settings.ConfigureMfgProfile(profile, turing, true);
+            Assert(profile.Get("framegen", "") == "4", "Existing multiplier lost");
+            profile.Set("mfg_loader", "direct");
+            Assert(!Settings.GameFgUnlock(profile, turing), "Direct mode must not manage a game-facing GPU override");
+            string controlDir = Path.Combine(Path.GetTempPath(), "nightfox-mfg-control-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(controlDir);
+            try
+            {
+                string ini = Path.Combine(controlDir, "RTX40MFG-UI.ini");
+                File.WriteAllText(ini, "[Other]\r\nKeep=42\r\n");
+                string config = MfgProxy.WriteControl(controlDir, 4, true, true);
+                Assert(File.ReadAllText(ini).Contains("Keep=42") && File.ReadAllText(ini).Contains("GpuNameOverride=1"), "Prelaunch INI missing or unrelated setting lost");
+                Assert(File.ReadAllText(config).Contains("\"followGame\":true") && File.ReadAllText(config).Contains("\"multiplier\":4"), "Follow game not prepared");
+                MfgProxy.WriteControl(controlDir, 2, false, true);
+                Assert(File.ReadAllText(ini).Contains("GpuNameOverride=0"), "Explicit compatibility opt-out was ignored");
+                File.Delete(ini);
+                MfgProxy.WriteControl(controlDir, 3, true, false);
+                Assert(!File.Exists(ini), "Direct mode created a game compatibility INI");
+            }
+            finally { Directory.Delete(controlDir, true); }
             MfgProbeReport report = MfgProbeReport.Parse("MFG verification: requested 6x, accepted 6x, 38 presents reported exactly 6 frames with status 0; final status 0x0; minimum 30 matching samples\r\n");
             Assert(report != null && report.Evidence && report.Matched == 38, "Valid 6x engine report not recognized");
             report = MfgProbeReport.Parse("MFG verification: requested 6x, accepted 2x, 12 presents reported exactly 6 frames with status 0; final status 0x0; minimum 30 matching samples");

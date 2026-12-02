@@ -476,7 +476,7 @@ namespace NightFox
                 }
             }
             return Victory + "|" + File.GetLastWriteTimeUtc(Victory).Ticks + "|" + card.Name + "|" +
-                store.Get("mfg_loader", "winmm") + "|" + Recommended.GpuScheduling() + "|" + CacheStamp() + "|" + string.Join("\n", entries.ToArray());
+                store.Get("mfg_loader", "winmm") + "|game-unlock=" + Settings.GameFgUnlock(store, card) + "|" + Recommended.GpuScheduling() + "|" + CacheStamp() + "|" + string.Join("\n", entries.ToArray());
         }
 
         string ChoiceLabel(string key)
@@ -525,6 +525,8 @@ namespace NightFox
                     game = gamePath, gameReady = File.Exists(gamePath), streamline = Settings.StreamlineDir(store),
                     cache = cache.Length == 0 ? Settings.DefaultCacheDir : cache, hags = hags,
                     mfgEnabled = enabled, mfgRequest = mfg ? (frames ?? "2") + "x" : "Aus",
+                    gameFgUnlock = Settings.GameFgUnlock(store, card), dlssRequested = Settings.On(env, "VICTORY_DLSS"),
+                    fgRequested = Settings.On(env, "VICTORY_FRAMEGEN"), dlssMissing = Settings.MissingDlssPlugin(env),
                     mfgMissing = missing, framegenProblem = fgProblem, canTest = card.LegacyRtx && mfg && fgProblem == null && File.Exists(Victory) && hags != 0,
                     dlssOff = !Settings.On(env, "VICTORY_DLSS"), loader = store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM" : "Direct",
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
@@ -628,6 +630,15 @@ namespace NightFox
                         break;
                     case "controls": using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); break;
                     case "shortcut": status.Text = MakeShortcut() ? "Desktop-Verknüpfung erstellt." : "Verknüpfung konnte nicht erstellt werden."; break;
+                    case "configure-mfg":
+                        if (!card.LegacyRtx) throw new InvalidOperationException("Nur für erkannte GeForce RTX 20/30.");
+                        if (MessageBox.Show(this, "NightFox MFG-Profil aktivieren?\n\nDLSS Balanced, Vollbild, WinMM, automatische Spiel-FG-Freigabe. Unter 10 GB VRAM wird 1080p (Series S) gewählt. Der bestehende DLSS-Multiplikator bleibt erhalten, andernfalls wird 2x gewählt.\n\nDie optionale Mod wird beim Start verifiziert. Die Spiel-FG-Freigabe kann dem Spiel eine RTX-4090-Kennung zeigen. Die echte GPU bleibt unverändert. Experimentell, nicht von NVIDIA unterstützt.", "NightFox - MFG", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                        {
+                            Settings.ConfigureMfgProfile(store, card, true);
+                            store.Save(); panel.Fill();
+                            status.Text = "MFG-Profil gespeichert. Streamline und HAGS prüfen, dann GPU-Test oder Spielen.";
+                        }
+                        break;
                     case "install-mfg": BeginMfgDiagnostic(false); break;
                     case "test-mfg": BeginMfgDiagnostic(true); break;
                     default: throw new ArgumentException("Unknown launcher action");
@@ -790,6 +801,8 @@ namespace NightFox
                             probeEnv["VICTORY_MFG_WINMM_PROXY"] = "1";
                             File.AppendAllText(installLog, "\r\nWinMM proxy runtime: " + Path.GetDirectoryName(executable) + "\r\n");
                         }
+                        if (diagnosticCancelled) throw new OperationCanceledException();
+                        MfgProxy.ConfigureLaunch(store, card, probeEnv, executable, proxy, installLog);
                         if (diagnosticCancelled) throw new OperationCanceledException();
                         string testLog = Path.Combine(Store.LogDir, "mfg-test.log");
                         string frames; env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames);

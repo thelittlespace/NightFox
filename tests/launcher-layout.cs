@@ -39,7 +39,7 @@ namespace NightFox
                             }
                     }
                 }
-                Assert(counts[0] == 3 && counts[1] == 3 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
+                Assert(counts[0] == 3 && counts[1] == 4 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
             }
         }
 

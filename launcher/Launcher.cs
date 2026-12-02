@@ -510,11 +510,15 @@ namespace NightFox
                 new Opt("mfg_unlocker", "MFG Unlocker", false, "0",
                     new string[] { "0", "1" },
                     new string[] { "Off", "On (RTX 20/30, third-party mod)" },
-                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. Downloaded and SHA-256 checked at Play with DLSS Frame Generation selected. Not supported by NVIDIA. Choose Follow game in the mod menu. Turn off and restart if unstable. No driver files are changed."),
+                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. After explicit activation, NightFox selects a DLSS FG mode (2x initially if none was selected), enables DLSS if necessary, and checks the mod before Play. NightFox sets Follow game before each managed launch. Not supported by NVIDIA. No driver files are changed."),
                 new Opt("mfg_loader", "MFG loading method", false, "winmm",
                     new string[] { "winmm", "direct" },
                     new string[] { "WinMM proxy (community guide)", "Direct DLL loading (previous method)" },
                     "WinMM: the verified MFG Unlocker is placed as winmm.dll beside an isolated copy of the NightFox engine, as in the community guide and official mod documentation. Only used when DLSS Frame Generation and MFG are enabled. The ordinary launcher and engine folder are left unchanged. Direct uses the previous explicit DLL-loading method. Restart to change the method."),
+                new Opt("mfg_game_unlock", "Game FG compatibility unlock", false, "1",
+                    new string[] { "0", "1" },
+                    new string[] { "Off (real GPU description)", "On before launch (WinMM, experimental)" },
+                    "MFG Unlocker v1.7.2's documented Game FG option: Unlock. NightFox writes [Compatibility] GpuNameOverride in RTX40MFG-UI.ini beside the managed WinMM engine before starting it. The game-facing adapter name/device ID can be changed to RTX 4090, not the physical GPU. This is not a feature or output verification. Disable if it interferes with adapter detection. Only available with the optional WinMM mod."),
                 new Opt("framegen", "Frame Generation", false, "0",
                     card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } :
                     card.NativeDlssFg ? new string[] { "0", "1", "fsr", "lossless" } : new string[] { "0", "fsr", "lossless" },
@@ -637,6 +641,43 @@ namespace NightFox
             return StreamlineDir(s).Length > 0 && (card.Rtx || string.IsNullOrEmpty(card.Name));
         }
 
+        // This is a saved request, not a guarantee of working MFG. The
+        // caller must obtain explicit consent before enabling third-party code.
+        public static void ConfigureMfgProfile(Store s, Card card, bool recommended)
+        {
+            if (!card.LegacyRtx) throw new InvalidOperationException("MFG Unlocker is only offered on recognized GeForce RTX 20/30.");
+            s.Set("mfg_unlocker", "1");
+            if (!IsDlssFg(s.Get("framegen", "0"))) s.Set("framegen", "1");
+            if (s.Get("dlss", "balanced") == "off") s.Set("dlss", "balanced");
+            if (recommended)
+            {
+                s.Set("mfg_loader", "winmm");
+                s.Set("mfg_game_unlock", "1");
+                s.Set("display", "fullscreen");
+                if (card.Gb > 0 && card.Gb < 10) s.Set("resolution", "1080");
+                s.Set("dlss", "balanced");
+            }
+        }
+
+        public static bool GameFgUnlock(Store s, Card card)
+        {
+            return card.LegacyRtx && s.Get("mfg_unlocker", "0") == "1" &&
+                s.Get("mfg_loader", "winmm") == "winmm" && s.Get("mfg_game_unlock", "1") == "1";
+        }
+
+        public static string MissingDlssPlugin(Dictionary<string, string> env)
+        {
+            string dir;
+            if (!env.TryGetValue("VICTORY_STREAMLINE_DIR", out dir) || string.IsNullOrWhiteSpace(dir)) return "Streamline folder not set";
+            try
+            {
+                foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll" })
+                    if (!File.Exists(Path.Combine(dir, file))) return file;
+                return null;
+            }
+            catch (Exception ex) { return "Invalid Streamline folder: " + ex.Message; }
+        }
+
         // One definition of the DLSS FG choices, shared by environment and menu.
         public static bool IsDlssFg(string value)
         {
@@ -704,6 +745,10 @@ namespace NightFox
                 return "Die gespeicherte Frame Generation wird durch die aktuellen Einstellungen oder erweiterten Schalter deaktiviert.";
             }
             if (!dlssFg) return null;
+            if (!card.LegacyRtx && !card.NativeDlssFg)
+                return "DLSS Frame Generation ist auf der erkannten GPU nicht verfügbar.";
+            if (!On(env, "VICTORY_DLSS"))
+                return "DLSS Frame Generation benötigt aktives DLSS.";
             if (mod && fsr)
                 return "MFG und FSR 3 dürfen nicht gleichzeitig angefordert werden. Prüfe erweiterte Engine-Optionen.";
             if (mod && !card.LegacyRtx)
@@ -952,7 +997,14 @@ namespace NightFox
                 // the picture without it was missing.
                 if (series >= 40)
                     notes.Add("Frame Generation is left off: on the tested PC it dropped the game to 14 fps and smeared the interface. It can still be turned on by hand.");
-                picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
+                // Do not undo a user's explicitly saved MFG multiplier.
+                string savedFg = store.Get("framegen", "0");
+                if (card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1" && Settings.IsDlssFg(savedFg))
+                {
+                    picks.Add(new KeyValuePair<string, string>("framegen", savedFg));
+                    notes.Add("Your explicitly enabled experimental MFG multiplier is retained.");
+                }
+                else picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
             }
             else if (card.Nvidia && series >= 20 && Settings.StreamlineDir(store).Length == 0)
                 notes.Add("DLSS is not set up: choose the Streamline folder above, then press this button again.");
@@ -1590,7 +1642,7 @@ namespace NightFox
             switch (key)
             {
                 case "resolution": case "display": case "dlss": return Graphics;
-                case "mfg_unlocker": case "mfg_loader": case "framegen": return FrameGeneration;
+                case "mfg_unlocker": case "mfg_loader": case "mfg_game_unlock": case "framegen": return FrameGeneration;
                 case "fps": case "vram": case "textures": case "water": case "ambient": return Performance;
                 default: return System;
             }
@@ -1605,6 +1657,7 @@ namespace NightFox
                 case "dlss": return "Upscale a smaller render on NVIDIA RTX.";
                 case "mfg_unlocker": return "Optional third-party mod for GeForce RTX 20/30.";
                 case "mfg_loader": return "Choose the WinMM proxy or the previous direct loader.";
+                case "mfg_game_unlock": return "Prepare the mod's game-facing FG compatibility switch before launch.";
                 case "framegen": return "Select DLSS MFG, FSR 3 or Lossless Scaling.";
                 case "fps": return "Base rendering rate, before generated frames.";
                 case "vram": return "Video memory budget.";
@@ -1665,7 +1718,7 @@ namespace NightFox
                 Controls.Add(page);
             }
             // Render in a deliberate order, independent of the inherited array.
-            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "mfg_loader", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
+            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "mfg_loader", "mfg_game_unlock", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
             HashSet<string> added = new HashSet<string>();
             foreach (string key in order)
                 foreach (Opt o in options)
@@ -1721,6 +1774,7 @@ namespace NightFox
             boxes["dlss"].Enabled = dlss;
             boxes["mfg_unlocker"].Enabled = card.LegacyRtx;
             boxes["mfg_loader"].Enabled = card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1";
+            boxes["mfg_game_unlock"].Enabled = boxes["mfg_loader"].Enabled && store.Get("mfg_loader", "winmm") == "winmm";
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
@@ -1789,7 +1843,7 @@ namespace NightFox
             }
             if (legacyFg && store.Get("mfg_unlocker", "0") != "1")
             {
-                if (MessageBox.Show(this, "DLSS Frame Generation on RTX 20/30 requires MFG Unlocker, an experimental third-party mod. Download it from its author's GitHub release on the next Play? NVIDIA does not support this.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                if (MessageBox.Show(this, "DLSS Frame Generation auf RTX 20/30 benötigt den experimentellen MFG Unlocker. Verifizierte Mod beim nächsten Start laden? Im WinMM-Modus wird die Spiel-FG-Kompatibilität vorbereitet; das Spiel kann dadurch eine RTX-4090-Kennung sehen. NVIDIA unterstützt dies nicht.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 {
                     Fill();
                 return false;
@@ -1798,11 +1852,14 @@ namespace NightFox
             }
             // Enabling the unlocker directly is also an explicit opt-in, not
             // merely selecting the multiplier. Do not consent on the user's behalf.
-            if (o.Key == "mfg_unlocker" && choice == "1" && store.Get("mfg_unlocker", "0") != "1" &&
-                MessageBox.Show(this, "Enable the experimental third-party MFG Unlocker from its author's GitHub release? NVIDIA does not support this. No game or system DLL will be overwritten.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            if (o.Key == "mfg_unlocker" && choice == "1" && store.Get("mfg_unlocker", "0") != "1")
             {
-                Fill();
-                return false;
+                if (MessageBox.Show(this, "Experimentellen MFG Unlocker aktivieren? NightFox lädt die verifizierte Mod beim Start, aktiviert bei Bedarf DLSS Balanced und wählt 2x, wenn kein DLSS-FG-Modus eingestellt ist. Der WinMM-Kompatibilitätsschalter kann dem Spiel eine RTX-4090-Kennung zeigen. Das ändert die echte GPU nicht. NVIDIA unterstützt diese Mod nicht.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    Fill();
+                    return false;
+                }
+                Settings.ConfigureMfgProfile(store, card, false);
             }
             if (o.Key == "dlss" && choice == "off" && Settings.IsDlssFg(store.Get("framegen", "0")))
             {
@@ -2437,6 +2494,94 @@ namespace NightFox
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        static extern bool WritePrivateProfileStringW(string section, string key, string value, string file);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetPrivateProfileIntW(string section, string key, int fallback, string file);
+
+        // Update only the documented key, preserving unrelated UI settings.
+        // Work on a private temporary copy and atomically replace the pathname;
+        // never modify an unrelated hard-linked file in place.
+        internal static void WriteGameUnlock(string dir, bool enabled)
+        {
+            RejectLink(dir);
+            string ini = Path.Combine(dir, "RTX40MFG-UI.ini");
+            RejectLink(ini);
+            string temporary = Path.Combine(dir, ".nightfox-" + Guid.NewGuid().ToString("N") + ".ini");
+            try
+            {
+                if (File.Exists(ini))
+                {
+                    if (new FileInfo(ini).Length > 262144) throw new IOException("Unexpectedly large MFG UI settings file.");
+                    File.Copy(ini, temporary, false);
+                }
+                else File.WriteAllText(temporary, "", Encoding.Unicode);
+                if (!WritePrivateProfileStringW("Compatibility", "GpuNameOverride", enabled ? "1" : "0", temporary) ||
+                    GetPrivateProfileIntW("Compatibility", "GpuNameOverride", -1, temporary) != (enabled ? 1u : 0u))
+                    throw new IOException("MFG Game FG option could not be saved.");
+                WritePrivateProfileStringW(null, null, null, temporary);
+                RejectLink(ini);
+                if (File.Exists(ini)) File.Replace(temporary, ini, null);
+                else File.Move(temporary, ini);
+                if (GetPrivateProfileIntW("Compatibility", "GpuNameOverride", -1, ini) != (enabled ? 1u : 0u))
+                    throw new IOException("MFG Game FG option could not be verified.");
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        // Use the mod's v1.7.2 documented config-path transport. Our private
+        // JSON is regenerated each launch; the mod's ordinary config is not
+        // replaced. Follow game prevents stale fixed/Dynamic selections.
+        internal static string WriteControl(string dir, int multiplier, bool compatibility, bool proxy)
+        {
+            if (multiplier < 2 || multiplier > 6) throw new ArgumentOutOfRangeException("multiplier");
+            RejectLink(dir);
+            if (proxy) WriteGameUnlock(dir, compatibility);
+            string config = Path.Combine(dir, "nightfox-mfg-control.json");
+            RejectLink(config);
+            Store.WriteSettingsAtomic(config, new string[] {
+                "{\"followGame\":true,\"mode\":\"follow\",\"multiplier\":" + multiplier.ToString(CultureInfo.InvariantCulture) +
+                ",\"xemfgStandalone\":0,\"generatedOnlyDebug\":false}"
+            });
+            return config;
+        }
+
+        // Shared by real gameplay and the strict synthetic test. Do not write
+        // compatibility INIs beside ordinary engines, games or system DLLs.
+        public static void ConfigureLaunch(Store store, Card card, Dictionary<string, string> env, string engine, bool proxy, string logFile)
+        {
+            if (!Settings.NeedsMfg(env) || !card.LegacyRtx || store.Get("mfg_unlocker", "0") != "1")
+                throw new InvalidOperationException("MFG configuration requires the explicitly enabled legacy RTX profile.");
+            foreach (string name in new string[] { "nightfox-engine", "nightfox-engine-diag" })
+            {
+                Process[] processes = Process.GetProcessesByName(name);
+                try { if (processes.Length != 0) throw new IOException("Close the other NightFox engine before preparing MFG settings."); }
+                finally { foreach (Process p in processes) p.Dispose(); }
+            }
+            string text;
+            int multiplier = 2;
+            if (env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out text) &&
+                (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out multiplier) || multiplier < 2 || multiplier > 6))
+                throw new IOException("Invalid MFG multiplier.");
+            RejectLink(Store.Dir);
+            RejectLink(Path.Combine(Store.Dir, "mfg-proxy"));
+            RejectLink(Root);
+            string dir = proxy ? Path.GetDirectoryName(engine) : Path.Combine(Root, "direct-control");
+            if (proxy && !string.Equals(Path.GetDirectoryName(dir), Root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("MFG settings target is outside the managed WinMM runtime.");
+            RejectLink(dir);
+            Directory.CreateDirectory(dir);
+            bool unlock = proxy && Settings.GameFgUnlock(store, card);
+            string config = WriteControl(dir, multiplier, unlock, proxy);
+            env["RTX_MFG_CONFIG_PATH"] = config;
+            string statusPath = Path.Combine(dir, "nightfox-mfg-status.json");
+            RejectLink(statusPath);
+            env["RTX_MFG_STATUS_PATH"] = statusPath;
+            File.AppendAllText(logFile, "\r\nNightFox MFG prelaunch: Follow game; " + multiplier + "x; " +
+                (proxy ? "WinMM Game FG option: " + (unlock ? "Unlock" : "Off") : "Direct (no GPU-name override managed)") +
+                "\r\nControl: " + config + "\r\n");
+        }
+
         public static string Prepare(string engine, string originalDirectory)
         {
             string dll = CachedDll;
@@ -2879,6 +3024,11 @@ namespace NightFox
             }
             Dictionary<string, string> env = Settings.Environment_(store, card);
             string fgProblem = prepareOnly ? null : Settings.FrameGenerationProblem(store, card, env);
+            if (!prepareOnly && fgProblem == null && Settings.On(env, "VICTORY_DLSS"))
+            {
+                string missingDlss = Settings.MissingDlssPlugin(env);
+                if (missingDlss != null) fgProblem = "DLSS SDK unvollständig: " + missingDlss;
+            }
             if (fgProblem != null)
             {
                 status.Text = fgProblem;
@@ -3026,12 +3176,19 @@ namespace NightFox
                 // runs from the proxy directory. Retain the original working
                 // directory for existing config files and relative user paths.
                 launchEnv.Remove("VICTORY_MFG_WINMM_PROXY");
-                if (MfgProxy.Use(store, launchEnv))
+                bool proxy = MfgProxy.Use(store, launchEnv);
+                if (proxy)
                 {
                     Stage("Preparing WinMM MFG proxy", "Verifying the optional DLL and isolated NightFox engine.", -1, 0);
                     engine = MfgProxy.Prepare(engine, here);
                     launchEnv["VICTORY_MFG_WINMM_PROXY"] = "1";
                     File.AppendAllText(Path.Combine(Store.LogDir, "get-mfg.log"), "\r\nWinMM proxy runtime: " + Path.GetDirectoryName(engine) + "\r\n");
+                }
+                if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                if (Settings.NeedsMfg(launchEnv))
+                {
+                    Stage("MFG-Einstellungen vorbereiten", "Follow game und Spiel-FG-Freigabe werden vor dem Prozessstart gesetzt.", -1, 0);
+                    MfgProxy.ConfigureLaunch(store, card, launchEnv, engine, proxy, Path.Combine(Store.LogDir, "get-mfg.log"));
                 }
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                 Ui(delegate { Start(exe, console, launchEnv, engine); });
@@ -3053,7 +3210,7 @@ namespace NightFox
             // Switches left over in this session do not reach the run.
             List<string> old = new List<string>();
             foreach (System.Collections.DictionaryEntry e in i.EnvironmentVariables)
-                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
+                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("RTX_MFG_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
             foreach (string k in old) i.EnvironmentVariables.Remove(k);
             foreach (KeyValuePair<string, string> p in env) i.EnvironmentVariables[p.Key] = p.Value;
             return i;
