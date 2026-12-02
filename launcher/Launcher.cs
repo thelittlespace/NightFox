@@ -2586,6 +2586,7 @@ namespace NightFox
                     if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
+                toolEnv.Remove("VICTORY_MFG_WINMM_PROXY");
                 // The tools cannot ask the card as a run does: NVIDIA and Intel cards run waves of
                 // 32 lanes, AMD cards the console's 64.
                 if (!card.Amd) toolEnv["VICTORY_HOST_WAVE"] = "32";
@@ -2650,8 +2651,8 @@ namespace NightFox
                 string engine = Victory;
                 Dictionary<string, string> launchEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                 // Only the actual game process, never get-mfg, shaders or warm,
-                // runs from the proxy directory. Keep config/SDK paths absolute
-                // and the original working directory for existing user settings.
+                // runs from the proxy directory. Retain the original working
+                // directory for existing config files and relative user paths.
                 launchEnv.Remove("VICTORY_MFG_WINMM_PROXY");
                 if (MfgProxy.Use(store, launchEnv))
                 {
