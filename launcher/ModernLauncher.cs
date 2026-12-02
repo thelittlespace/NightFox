@@ -518,8 +518,12 @@ namespace NightFox
                 string proof = diagnosticBusy && testState == "GPU-Test läuft" ? testState :
                     currentTest ? testState : "Nicht für dieses Profil geprüft";
                 MfgProbeReport report = currentTest && !diagnosticBusy ? lastProbe : null;
+                string latestGameLog = LatestLog();
+                string gameExcerpt = Tail(latestGameLog, 65536);
+                GameGraphicsReport gameplay = GameGraphicsReport.Parse(gameExcerpt);
                 modern.Send(json.Serialize(new { type = "state", data = new {
                     version = Application.ProductVersion, engine = File.Exists(Victory), enginePath = Victory,
+                    motionEnabled = MotionPreference.Enabled,
                     gpu = card.Name, vram = card.Gb, legacyRtx = card.LegacyRtx,
                     nativeDlssFg = card.NativeDlssFg, rtx = card.Rtx,
                     game = gamePath, gameReady = File.Exists(gamePath), streamline = Settings.StreamlineDir(store),
@@ -531,6 +535,9 @@ namespace NightFox
                     dlssOff = !Settings.On(env, "VICTORY_DLSS"), loader = store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM" : "Direct",
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
                     installState = installState, testState = proof, status = status.Text, options = options,
+                    gameplay = new { file = Path.GetFileName(latestGameLog), dlssEvaluations = gameplay.DlssEvaluations,
+                        presents = gameplay.FgPresents, shown = gameplay.FgShown, multiplier = gameplay.RequestedOutput,
+                        status = gameplay.Status, moreFrames = gameplay.MoreFramesObserved },
                     probe = report == null ? null : new { requested = report.Requested, accepted = report.Accepted,
                         matched = report.Matched, status = "0x" + report.Status.ToString("x", System.Globalization.CultureInfo.InvariantCulture) },
                     extra = store.Get("extra", ""), busy = cleanerBusy || diagnosticBusy || game != null || loading != null,
@@ -539,7 +546,7 @@ namespace NightFox
                     settingsError = store.LastSaveError, logDir = Store.LogDir,
                     uiLog = Tail(Path.Combine(Store.LogDir, "launcher-ui.log"), 12000),
                     installLog = Tail(Path.Combine(Store.LogDir, "get-mfg.log"), 16000),
-                    testLog = Tail(Path.Combine(Store.LogDir, "mfg-test.log"), 22000), gameLog = Tail(LatestLog(), 18000)
+                    testLog = Tail(Path.Combine(Store.LogDir, "mfg-test.log"), 22000), gameLog = Tail(latestGameLog, 18000)
                 } }));
             }
             catch (Exception ex)

@@ -18,7 +18,7 @@ if(!executable)throw Error('Chromium/Edge not found. Set NIGHTFOX_BROWSER.');
 const option=(key,section,values,selected)=>({key,label:key,section,values,selected,names:values,live:false,enabled:true,hint:'Long technical explanation. '.repeat(130)});
 const fixture={version:'layout-test',engine:true,enginePath:'C:/NightFox/nightfox-engine.exe',gpu:'NVIDIA GeForce RTX 2070',vram:8,legacyRtx:true,nativeDlssFg:false,game:'C:/Games/OwnCopy',gameReady:true,streamline:'C:/SDK/Streamline/bin/x64',cache:'C:/NightFox/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Bereit',extra:'',busy:false,diagnosticBusy:false,logDir:'C:/NightFox/logs',installLog:'verified',testLog:'GPU test result\n'.repeat(120),gameLog:'<script>not executable</script>\n'.repeat(180),options:[
  option('resolution',0,['1080','1440'],'1080'),option('display',0,['fullscreen','windowed'],'fullscreen'),option('dlss',0,['off','balanced'],'balanced'),
- option('mfg_unlocker',1,['0','1'],'1'),option('mfg_loader',1,['winmm','direct'],'winmm'),option('framegen',1,['0','1','3','4','5','6','fsr','lossless'],'6'),
+ option('mfg_unlocker',1,['0','1'],'1'),option('mfg_loader',1,['winmm','direct'],'winmm'),option('mfg_game_unlock',1,['0','1'],'1'),option('framegen',1,['0','1','3','4','5','6','fsr','lossless'],'6'),
  option('fps',2,['title','60'],'title'),option('vram',2,['auto','8'],'auto'),option('textures',2,['auto','sharp'],'auto'),option('water',2,['light','nopatches'],'light'),option('ambient',2,['0.8','1.0'],'0.8'),
  option('profile',3,['1','2'],'1'),option('priority',3,['normal','high'],'normal'),option('build',3,['release','diag'],'release'),option('log',3,['full','warn'],'full')]};
 const scripts=[];
@@ -59,6 +59,9 @@ async function browserTest(child,fixture){
    w.nav('home');d.querySelector('#nav [data-page=graphics]').click();
    assert(d.querySelector('[data-option=fps]'),label+' graphics tab selection not remembered');
    d.getElementById('graphics-tab-mfg').click();const detail=d.getElementById('detail-framegen');assert(detail,label+' missing details');detail.open=true;
+   assert(d.querySelector('[data-action=configure-mfg]'),label+' missing quick MFG profile');
+   assert(d.querySelector('[data-option=mfg_game_unlock]'),label+' missing FG compatibility setting');
+   assert(d.querySelector('.evidence-panel'),label+' missing gameplay evidence');
    const page=d.getElementById('page'),end=page.lastElementChild;
    if(height>300){
     assert(main.clientHeight>0,label+' zero main height');

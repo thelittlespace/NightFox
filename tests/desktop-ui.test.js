@@ -53,7 +53,7 @@ test('all logical views render with a synthetic NightFox profile and escape log 
  const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send,discardExtra,openLog,cleanerSelect,cleanerSelection,openGraphics,selectGraphicsTab};';
  const ui=new Function('document','window','setTimeout',code)(document,window,()=>0);
  const option=(key,section,values,selected)=>({key,label:key,section,values,selected,names:values,live:false,hint:'test',enabled:true});
- const fixture={version:'test',engine:true,enginePath:'nightfox-engine.exe',gpu:'RTX 2070',vram:8,legacyRtx:true,game:'D:/game',gameReady:true,streamline:'D:/streamline',cache:'D:/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Ready',extra:'',busy:false,diagnosticBusy:false,logDir:'D:/logs',installLog:'OK',testLog:'not run',gameLog:'<script>test</script>',options:[option('resolution',0,['1080','1440'],'1080'),option('display',0,['fullscreen','windowed'],'fullscreen'),option('framegen',1,['0','1','3','4','5','6'],'6'),option('dlss',0,['off','balanced'],'balanced'),option('fps',2,['title','60'],'title'),option('profile',3,['1','2'],'1')]};
+ const fixture={version:'test',engine:true,enginePath:'nightfox-engine.exe',gpu:'RTX 2070',vram:8,legacyRtx:true,game:'D:/game',gameReady:true,streamline:'D:/streamline',cache:'D:/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Ready',extra:'',busy:false,diagnosticBusy:false,logDir:'D:/logs',installLog:'OK',testLog:'not run',gameLog:'<script>test</script>',options:[option('resolution',0,['1080','1440'],'1080'),option('display',0,['fullscreen','windowed'],'fullscreen'),option('framegen',1,['0','1','3','4','5','6'],'6'),option('mfg_game_unlock',1,['0','1'],'1'),option('dlss',0,['off','balanced'],'balanced'),option('fps',2,['title','60'],'title'),option('profile',3,['1','2'],'1')]};
  received({data:JSON.stringify({type:'state',data:fixture})});
  for(const page of routes){ui.nav(page);assert.ok(el('page').innerHTML.length>100,page);assert.ok(!el('page').innerHTML.includes('<script>test</script>'),page);}
  ui.nav('graphics');assert.ok(el('page').innerHTML.includes('data-option="resolution"'));assert.ok(!el('page').innerHTML.includes('data-option="dlss"'));assert.ok(el('page').innerHTML.includes('role="tablist"'));
@@ -65,6 +65,11 @@ test('all logical views render with a synthetic NightFox profile and escape log 
  ui.send('option','framegen','6');assert.deepEqual(posted.at(-1),{action:'option',key:'framegen',value:'6'});
  received({data:JSON.stringify({type:'state',data:{...fixture,busy:true,diagnosticBusy:true}})});assert.ok(!el('cancel-test').hidden);
  received({data:JSON.stringify({type:'state',data:fixture})});assert.ok(el('cancel-test').hidden);
+ ui.nav('mfg');assert.ok(el('page').innerHTML.includes('data-action="configure-mfg"'));
+ assert.ok(el('page').innerHTML.includes('Spiel-FG-Freigabe'));assert.ok(el('page').innerHTML.includes('Nicht belegt'));
+ ui.send('configure-mfg');assert.deepEqual(posted.at(-1),{action:'configure-mfg',key:'',value:''});
+ received({data:JSON.stringify({type:'state',data:{...fixture,gameFgUnlock:true,fgRequested:true,gameplay:{file:'nightfox-test.log',dlssEvaluations:200,presents:30,shown:60,multiplier:2,status:'0x0',moreFrames:true},motionEnabled:false}})});
+ assert.ok(el('page').innerHTML.includes('Zusätzliche Frames gemeldet'));assert.ok(el('page').innerHTML.includes('Beim Start vorbereitet'));assert.ok(document.documentElement.dataset.motion==='off');
  ui.nav('system');el('extra').value='UNSAVED=1';ui.state.draftExtra='UNSAVED=1';ui.discardExtra();
  assert.ok(el('extra').value==='');assert.ok(ui.state.draftExtra===null);
  received({data:JSON.stringify({type:'state',data:{...fixture,probe:{requested:6,accepted:6,matched:38,status:'0x0'},testState:'Bestanden'}})});
@@ -187,4 +192,15 @@ test('graphics tabs use a single horizontal accessible tab list and keep the mai
  assert.ok(js.includes("e.key==='ArrowRight'")&&js.includes("e.key==='ArrowLeft'"));
  assert.ok(/\.graphics-tabs\s*\{[^}]*flex-wrap:nowrap[^}]*overflow-x:auto[^}]*overflow-y:hidden/.test(css));
  assert.ok(js.includes('state.graphicsTab=next'));
+});
+
+test('MFG configuration is shared by gameplay and probe, and visuals distinguish actual log evidence',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),js=read('launcher/ui/app.js'),css=read('launcher/ui/nightfox.css');
+ assert.ok(launcher.includes('WritePrivateProfileStringW("Compatibility", "GpuNameOverride"'));
+ assert.ok(launcher.includes('RTX_MFG_CONFIG_PATH')&&launcher.includes('MfgProxy.ConfigureLaunch(store, card, launchEnv'));
+ assert.ok(host.includes('MfgProxy.ConfigureLaunch(store, card, probeEnv'));
+ assert.ok(host.includes('case "configure-mfg"')&&host.includes('Settings.GameFgUnlock(store, card)'));
+ assert.ok(js.includes("btn('configure-mfg'")&&js.includes('function gameplayPanel(d)'));
+ assert.ok(js.includes("root.animate([{opacity:.55},{opacity:1}]")&&js.includes('!same&&d.motionEnabled!==false'));
+ assert.ok(css.includes('html[data-motion=off]'));
 });

@@ -171,3 +171,46 @@ textarea { width:100%; min-height:120px; padding:11px; border:1px solid #4d4965;
 }
 @media(max-width:900px) { .graphics-tabs button { padding:8px 11px; } }
 @media(max-width:700px) { .graphics-nav { padding:3px; } .graphics-tabs { gap:3px; } .graphics-tabs button { padding:8px 10px; min-height:38px; } }
+
+/* Refined NightFox glass: quiet depth, crisp type and small, finite motion.
+   Layout dimensions, the independent main scroller and startup artwork stay intact. */
+:root {
+ --surface:#1a1d30; --surface-2:#24273d; --edge:#41445f; --edge-soft:#303349;
+ --accent:#bcabff; --nb-ease:cubic-bezier(.2,.8,.2,1);
+}
+.sidebar { background:radial-gradient(ellipse at 10% 0%,#39305355,transparent 58%),linear-gradient(155deg,#1c2033,#141625 75%); }
+.brand img { box-shadow:0 6px 20px #08091555; }
+.brand strong { letter-spacing:-.95px; }
+.topbar { background:linear-gradient(110deg,#1b1d30,#151625 85%); box-shadow:0 5px 20px #08091630; }
+.panel { background:linear-gradient(150deg,#25283d,#1b1d30 78%); box-shadow:0 10px 24px #08091628,inset 0 1px #ffffff08; }
+.panel h2 { letter-spacing:-.35px; }
+.metric { background:linear-gradient(145deg,#191c30,#17192a); border-color:#3a3c55; box-shadow:inset 0 1px #ffffff06; }
+.metric strong { font-variant-numeric:tabular-nums; }
+button, .option select, .storage-file { transition:background 160ms var(--nb-ease),border-color 160ms var(--nb-ease),box-shadow 180ms var(--nb-ease),color 160ms var(--nb-ease); }
+button:not(:disabled):active { box-shadow:inset 0 0 0 1px #ffffff18; }
+.sidebar nav button:hover:enabled { color:var(--ink); background:#2b2d42; }
+.sidebar nav button.active { background:linear-gradient(110deg,#3d3457,#292c44); box-shadow:inset 3px 0 var(--accent),0 3px 14px #0002; }
+.graphics-nav { background:linear-gradient(145deg,#202338,#171a2c); box-shadow:0 7px 22px #090a1938,inset 0 1px #ffffff09; }
+.graphics-tabs button.active { background:linear-gradient(120deg,#4a3b6a,#33324f); box-shadow:inset 0 -2px var(--accent),0 3px 12px #08091644; }
+.graphics-hero { position:relative; background:radial-gradient(ellipse at 90% 5%,#6851a84a,transparent 65%),linear-gradient(145deg,#2c2d49,#1e243b 80%); border-color:#5d527e; }
+.graphics-hero h2 { font-size:clamp(20px,2.4vw,27px); letter-spacing:-.75px; }
+.mfg-hero .mfg-state { background:#232039; }
+.mfg-preset { display:flex; align-items:center; gap:15px; border-color:#65518c; background:linear-gradient(115deg,#342b4c,#242a41 85%); }
+.preset-icon { display:grid; place-items:center; width:45px; height:45px; border-radius:13px; flex:none; color:var(--accent); background:#3e355b; border:1px solid #6c5a96; }
+.preset-icon svg { width:24px; height:24px; }
+.preset-copy { min-width:0; flex:1; }
+.preset-copy p { margin:5px 0 9px; font-size:12px; }
+.preset-tags { display:flex; flex-wrap:wrap; gap:5px; }
+.preset-tags span { padding:3px 8px; border:1px solid #5b5275; color:#d5c9f4; background:#201d34; border-radius:20px; font-size:10px; white-space:nowrap; }
+.mfg-preset button { flex:none; }
+.multipliers button { background:linear-gradient(145deg,#272b43,#1e2136); border-radius:12px; }
+.multipliers button.selected { background:linear-gradient(145deg,#544274,#393355); border-color:#c3b0ff; color:#f2eaff; box-shadow:inset 0 -2px var(--accent),0 5px 16px #211a3c55; }
+.evidence-panel { border-color:#434965; }
+.evidence-metrics { grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); margin-top:12px; }
+.evidence-metrics .metric strong { font-size:14px; }
+.launchbar { background:linear-gradient(110deg,#1b1e33,#22223a); box-shadow:0 -6px 24px #090a1930; }
+.launchbar .primary:hover:enabled { box-shadow:0 6px 22px #7962d44a; }
+@media(max-width:850px) { .mfg-preset { flex-wrap:wrap; } .mfg-preset .preset-copy { flex-basis:calc(100% - 65px); } .mfg-preset button { margin-left:auto; } }
+@media(max-width:440px) { .mfg-preset { gap:10px; } .mfg-preset .preset-icon { width:35px; height:35px; } .mfg-preset .preset-copy { flex-basis:calc(100% - 48px); } .mfg-preset button { width:100%; } }
+html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; } }

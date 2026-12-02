@@ -155,6 +155,11 @@ namespace NightFox
             report = MfgProbeReport.Parse("MFG verification: requested 6x, accepted 2x, 12 presents reported exactly 6 frames with status 0; final status 0x0; minimum 30 matching samples");
             Assert(report != null && !report.Evidence, "Fallback was presented as proof of 6x");
             Assert(MfgProbeReport.Parse("MFG smoke test passed at the requested multiplier.") == null, "Success message without metrics was accepted");
+            GameGraphicsReport gameReport = GameGraphicsReport.Parse("DLSS per frame: 1.00 upscalings by DLSS (1.00 of them with the scene jittered), 0.00 failed, 0.00 left to the title's FidelityFX (200 by DLSS so far)\r\nDLSS Frame Generation: 30 presents with it on, 0 off, 60 frames shown by it (status 0x0, 1 generated a frame asked); latency markers set where the title does it: 30 of 30");
+            Assert(gameReport.DlssEvaluations == 200 && gameReport.FgPresents == 30 && gameReport.MoreFramesObserved, "Gameplay observations not recognized");
+            gameReport = GameGraphicsReport.Parse("DLSS Frame Generation: 30 presents with it on, 0 off, 30 frames shown by it (status 0x2, 1 generated a frame asked); not running (see above)");
+            Assert(!gameReport.MoreFramesObserved && gameReport.Status == "0x2", "Failed FG presented as working");
+            Assert(GameGraphicsReport.Parse("upscaling      DLSS on, frame generation on").DlssEvaluations == null, "Capability message counted as actual DLSS work");
             Console.WriteLine("MFG launcher settings tests passed.");
             return 0;
         }

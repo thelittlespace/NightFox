@@ -174,3 +174,13 @@ active tab is rendered. The current graphics tab, its scroll position and
 expanded details are remembered during the session. Use Left/Right or Home/End
 with tab focus; narrow windows scroll the tab strip horizontally. Existing
 settings, engine commands, MFG diagnostics and storage cleanup are unchanged.
+
+The MFG Control Center offers a one-step optional profile: WinMM, DLSS
+Balanced, fullscreen, 1080p under 10 GB VRAM, and 2x if no DLSS FG mode was
+saved. Explicit consent is still required. Managed WinMM writes the v1.7.2
+Game FG option before process start; it is a GPU-name compatibility override,
+not real FG support. Disable it if it interferes with detection. Both loaders
+receive a private Follow game JSON; the previous mod JSON is untouched. The
+latest bounded gameplay-log excerpt reports DLSS evaluation and FG output
+observations separately from the synthetic probe. The UI uses short opacity
+transitions only on navigation and respects Windows/reduced motion settings.

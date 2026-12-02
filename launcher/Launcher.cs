@@ -2411,6 +2411,45 @@ namespace NightFox
         }
     }
 
+    // Observations from the most recent bounded gameplay log excerpt, not
+    // the requested settings or the synthetic MFG probe. No FPS estimate.
+    sealed class GameGraphicsReport
+    {
+        public long? DlssEvaluations { get; private set; }
+        public long? FgPresents { get; private set; }
+        public long? FgShown { get; private set; }
+        public int? RequestedOutput { get; private set; }
+        public string Status { get; private set; }
+        public bool MoreFramesObserved { get; private set; }
+
+        public static GameGraphicsReport Parse(string log)
+        {
+            var report = new GameGraphicsReport();
+            log = log ?? "";
+            MatchCollection dlss = Regex.Matches(log, @"DLSS per frame:[^\r\n]*\((\d+) by DLSS so far\)", RegexOptions.CultureInvariant);
+            long count;
+            if (dlss.Count > 0 && long.TryParse(dlss[dlss.Count - 1].Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out count))
+                report.DlssEvaluations = count;
+            MatchCollection fg = Regex.Matches(log, @"DLSS Frame Generation: (\d+) presents with it on, \d+ off, (\d+) frames shown by it \(status 0x([0-9a-fA-F]+), (\d+) generated a frame asked\)[^\r\n]*", RegexOptions.CultureInvariant);
+            if (fg.Count > 0)
+            {
+                Match last = fg[fg.Count - 1];
+                long on, shown; uint status; int generated;
+                if (long.TryParse(last.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out on) &&
+                    long.TryParse(last.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out shown) &&
+                    uint.TryParse(last.Groups[3].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out status) &&
+                    int.TryParse(last.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out generated) && generated >= 0 && generated <= 5)
+                {
+                    report.FgPresents = on; report.FgShown = shown;
+                    report.RequestedOutput = generated + 1;
+                    report.Status = "0x" + status.ToString("x", CultureInfo.InvariantCulture);
+                    report.MoreFramesObserved = status == 0 && on > 0 && shown > on && !last.Value.Contains("not running");
+                }
+            }
+            return report;
+        }
+    }
+
     static class MfgProxy
     {
         public const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
@@ -2523,6 +2562,7 @@ namespace NightFox
                 RejectLink(ini);
                 if (File.Exists(ini)) File.Replace(temporary, ini, null);
                 else File.Move(temporary, ini);
+                WritePrivateProfileStringW(null, null, null, ini);
                 if (GetPrivateProfileIntW("Compatibility", "GpuNameOverride", -1, ini) != (enabled ? 1u : 0u))
                     throw new IOException("MFG Game FG option could not be verified.");
             }
