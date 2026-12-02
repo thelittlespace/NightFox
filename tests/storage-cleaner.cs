@@ -3,11 +3,14 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace NightFox
 {
     static class StorageCleanerTests
     {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        static extern bool CreateHardLinkW(string newName, string existingName, IntPtr reserved);
         static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
         static void Fail(Action a) { bool failed = false; try { a(); } catch (Exception) { failed = true; } Assert(failed, "Expected rejection"); }
         static void Old(string file, string content, DateTime now, int days)
@@ -65,11 +68,36 @@ namespace NightFox
                 var protectedCleaner = new StorageCleaner(root, mfg, cache, new string[] { logs }, delegate { return false; });
                 Assert(protectedCleaner.ScanFiles(now).items.All(x => x.category != "logs"), "Custom path overlap not protected");
                 scan = cleaner.ScanFiles(now);
+                StorageCleaner.Item linked = scan.items.First(x => x.category == "logs");
+                string hardlink = Path.Combine(root, "hardlink-fixture.txt");
+                Assert(CreateHardLinkW(hardlink, linked.path, IntPtr.Zero), "Hardlink test fixture failed");
+                Fail(delegate { cleaner.DeleteSelection(scan, scan.scanId, scan.items.Select(x => x.id).ToArray(), now); });
+                Assert(File.Exists(hardlink) && File.Exists(part), "Linked or unrelated file was removed");
+                Assert(cleaner.ScanFiles(now).items.All(x => x.path != linked.path), "Hardlink selectable");
+                File.Delete(hardlink);
+                scan = cleaner.ScanFiles(now);
+                StorageCleaner.Item locked = scan.items.First(x => x.category == "logs");
+                using (FileStream held = File.Open(locked.path, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Fail(delegate { cleaner.DeleteSelection(scan, scan.scanId, scan.items.Select(x => x.id).ToArray(), now); });
+                Assert(File.Exists(part), "Locked selection removed other item");
+                scan = cleaner.ScanFiles(now);
+                string moved = Path.Combine(root, "previous-logs");
+                Directory.Move(logs, moved);
+                Directory.CreateDirectory(logs);
+                foreach (string file in Directory.GetFiles(moved)) File.Move(file, Path.Combine(logs, Path.GetFileName(file)));
+                Fail(delegate { cleaner.DeleteSelection(scan, scan.scanId, scan.items.Select(x => x.id).ToArray(), now); });
+                Assert(File.Exists(part), "Parent replacement removed another item");
+                scan = cleaner.ScanFiles(now);
                 StorageCleaner.Item selected = scan.items.First(x => x.category == "downloads");
                 StorageCleaner.Result result = cleaner.DeleteSelection(scan, scan.scanId, new string[] { selected.id }, now);
                 Assert(result.ok && result.removedFiles == 1 && !File.Exists(part), "Selected part was not removed");
                 Assert(File.Exists(dll) && File.Exists(fixedLog) && File.Exists(unknown) && File.Exists(recent) && File.Exists(Path.Combine(cache, "shader.bin")), "Protected data lost");
                 Assert(oldLogs.All(File.Exists), "Unselected session log removed");
+                Assert(File.Exists(result.auditPath) && File.ReadAllText(result.auditPath).Contains("finished 1 files"), "Audit report missing");
+                scan = cleaner.ScanFiles(now);
+                StorageCleaner.Item oldLog = scan.items.First(x => x.category == "logs");
+                result = cleaner.DeleteSelection(scan, scan.scanId, new string[] { oldLog.id }, now);
+                Assert(result.ok && !File.Exists(oldLog.path) && oldLogs.Count(File.Exists) == 9, "Individual session log deletion failed");
                 Console.WriteLine("NightFox storage cleaner tests passed.");
                 return 0;
             }

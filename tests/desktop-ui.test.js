@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.join(__dirname,'..');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
-test('only NightFox runtime, all seven routes and embedded resources',()=>{
+test('only NightFox runtime, all eight routes and embedded resources',()=>{
  const html=read('launcher/ui/index.html'),js=read('launcher/ui/app.js'),host=read('launcher/ModernLauncher.cs'),build=read('scripts/build-launcher.ps1');
  const routes=[...html.matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]).filter(x=>x!=='home');
  assert.deepEqual(routes,['setup','graphics','mfg','performance','system','storage','diagnostics']);
@@ -42,7 +42,7 @@ test('bridge requires explicit UI actions and an exact MFG test identity',()=>{
  assert.ok(host.includes('Settings.Environment_(store, card, false)'));
 });
 
-test('all seven pages render with a synthetic NightFox profile and escape log text',()=>{
+test('all eight pages render with a synthetic NightFox profile and escape log text',()=>{
  const elements=new Map();
  function el(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',className:'',hidden:false,disabled:false,scrollTop:0,dataset:{},classList:{toggle(){}},querySelectorAll(){return[]},contains(){return false},setAttribute(){},removeAttribute(){}});return elements.get(id);}
  const routes=['home','setup','graphics','mfg','performance','system','storage','diagnostics'];
@@ -158,5 +158,8 @@ test('storage cleaner uses only native scan IDs, scoped file handles and idle gu
  assert.ok(cleaner.includes('fresh.parents != original.parents'));
  assert.ok(cleaner.includes('SetFileInformationByHandle(handle, 4, ref yes, 1)'));
  assert.ok(!cleaner.includes('File.Delete('));
+ assert.ok(cleaner.includes('auditFile.Flush(true)'));
+ assert.ok(cleaner.includes('drive.DriveFormat'));
+ assert.ok(js.includes('r.auditPath'));
  assert.ok(js.includes('JSON.stringify(selection.items.map(x=>x.id))'));
 });

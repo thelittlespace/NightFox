@@ -24,7 +24,7 @@ const fixture={version:'layout-test',engine:true,enginePath:'C:/NightFox/nightfo
 const scripts=[];
 let child=read('index.html').replace(/<link rel="stylesheet" href="\/([^"]+)">/g,(_,name)=>'<style>'+read(name)+'</style>')
  .replace(/<script src="\/([^"]+)" defer><\/script>/g,(_,name)=>{scripts.push(read(name));return '';});
-const mock="let listener;window.chrome=window.chrome||{};Object.defineProperty(window.chrome,'webview',{value:{postMessage(){},addEventListener(name,fn){listener=fn;}}});window.__deliver=data=>listener({data:JSON.stringify({type:'state',data})});";
+const mock="let listener;window.__posted=[];window.chrome=window.chrome||{};Object.defineProperty(window.chrome,'webview',{value:{postMessage(msg){window.__posted.push(JSON.parse(msg));},addEventListener(name,fn){listener=fn;}}});window.__deliver=data=>listener({data:JSON.stringify({type:'state',data})});";
 child=child.replace('</body>','<script>'+mock+'</script>'+scripts.map(s=>'<script>'+s+'</script>').join('')+'</body>');
 // Use real branding files without contacting any external host.
 for(const [url,file] of [['/icon.png','icon.png'],['/logo.png','nightfox.png'],['/favicon.ico','favicon.ico']]){
@@ -69,6 +69,31 @@ async function browserTest(child,fixture){
     assert(footer.getBoundingClientRect().bottom<=height+1,label+' fallback footer inaccessible');
    }
    w.nav('system');const editor=d.getElementById('extra');editor.value='UNSAVED=1';editor.dispatchEvent(new w.Event('input',{bubbles:true}));d.querySelector('[data-discard-extra]').click();assert(d.getElementById('extra').value==='',label+' discard left stale text');
+   w.nav('storage');
+   const now=Date.now(),scan={complete:true,scanId:'browser-fixture',scannedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+300000).toISOString(),items:[
+    {id:'old-log',category:'logs',path:'C:/NightFox/logs/nightfox-20261001-120000.log',bytes:4096,modified:'2026-10-01',reason:'old'},
+    {id:'old-part',category:'downloads',path:'C:/NightFox/mfg-unlocker/v1.7.2/.mfg-123/MFGUnlocker-v1.7.2.zip.part',bytes:8192,modified:'2026-10-01',reason:'partial'}],
+    volumes:[{known:true,total:107374182400,available:53687091200,drive:'C:',path:'C:/NightFox/logs'}]};
+   w.__deliver({...fixture,cleaner:{scan}});
+   assert(d.querySelectorAll('[data-cleaner-id]').length===2,label+' missing cleaner rows');
+   assert(!d.querySelector('[data-cleaner-id]:checked'),label+' unsafe default selection');
+   assert(d.querySelector('[data-action=cleaner-delete]').disabled,label+' empty selection delete enabled');
+   d.querySelector('[data-cleaner-id=old-part]').click();
+   assert(d.querySelector('[data-cleaner-id=old-part]').checked,label+' checkbox lost after render');
+   assert(!d.querySelector('[data-action=cleaner-delete]').disabled,label+' valid selection disabled');
+   if(height>300){
+    main.scrollTop=main.scrollHeight;
+    assert(d.querySelector('[data-action=cleaner-delete]').getBoundingClientRect().bottom<=main.getBoundingClientRect().bottom+1,label+' cleaner delete unreachable');
+    assert(main.scrollWidth<=main.clientWidth+1,label+' cleaner horizontal overflow');
+   }
+   d.querySelector('[data-action=cleaner-delete]').click();
+   const request=w.__posted[w.__posted.length-1];
+   assert(request.action==='cleaner-delete'&&request.key==='browser-fixture'&&request.value==='["old-part"]',label+' cleaner request is not ID-scoped');
+   w.__deliver({...fixture,cleaner:{scan:{...scan,scanId:'new-fixture'}}});
+   assert(!d.querySelector('[data-cleaner-id]:checked'),label+' stale selection survived new scan');
+   w.__deliver({...fixture,cleaner:{scan:{...scan,expiresAt:new Date(now-1).toISOString()}}});
+   assert(d.querySelector('[data-action=cleaner-delete]').disabled&&d.querySelector('[data-cleaner-id=old-part]').disabled,label+' expired scan still actionable');
+   w.__deliver(fixture);
    w.nav('diagnostics');const log=d.getElementById('log-view');
    assert(log.textContent.includes('<script>not executable</'+'script>'),label+' log text missing');
    assert(!log.querySelector('script'),label+' unescaped log');

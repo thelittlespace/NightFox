@@ -148,3 +148,8 @@ profiles, saves and backup packages stay protected. Only older NightFox session
 logs (30 days) and abandoned pinned-version MFG partial ZIPs (7 days) qualify.
 The scan expires after five minutes. Logical file bytes are not guaranteed free
 space; the volume overview is measured separately. No RAM/VRAM trimming.
+
+Only fixed local NTFS volumes are eligible. Each confirmed deletion writes a
+new local cleaner-*.log audit report in AppData/NightFox, with planned files,
+attempts and completed removals. A failed operation stops and reports the
+actual completed subset; no rollback of already deleted files is promised.

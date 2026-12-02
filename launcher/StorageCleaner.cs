@@ -25,7 +25,7 @@ namespace NightFox
         const uint OpenExisting = 3, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
         static readonly Regex LogName = new Regex(@"^nightfox-\d{8}-\d{6}(?:-\d{3})?\.log$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly Regex StageName = new Regex(@"^\.mfg-[0-9a-f]{32}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        readonly string logs, mfg, partName, cache;
+        readonly string home, logs, mfg, partName, cache;
         readonly string[] protectedPaths;
         readonly Func<bool> engineRunning;
 
@@ -81,6 +81,9 @@ namespace NightFox
                 string root = Path.GetPathRoot(path);
                 if (root == null || root.Length != 3 || root[1] != ':')
                     throw new IOException("Nur lokale Laufwerkspfade werden bereinigt.");
+                DriveInfo drive = new DriveInfo(root);
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady || !string.Equals(drive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Sichere Bereinigung ist nur auf lokalen NTFS-Festplatten möglich.");
                 var ids = new List<string>();
                 try
                 {
@@ -126,7 +129,7 @@ namespace NightFox
                 {
                     handle = Open(path, ReadAccess | (deleting ? DeleteAccess : 0), 0, 0);
                     info = Info(handle);
-                    if ((info.attributes & (DirectoryFlag | Reparse | ReadOnly | SystemFlag)) != 0 || info.links != 1)
+                    if ((info.attributes & (DirectoryFlag | Reparse | ReadOnly | SystemFlag | 0x1000)) != 0 || info.links != 1)
                         throw new IOException("Verknüpfte, geschützte oder mehrfach verlinkte Datei.");
                     stream = new FileStream(handle, FileAccess.Read);
                 }
@@ -187,6 +190,7 @@ namespace NightFox
         public sealed class Result
         {
             public bool ok;
+            public string auditPath;
             public int removedFiles;
             public long removedBytes;
             public List<Item> removed = new List<Item>();
@@ -196,7 +200,8 @@ namespace NightFox
 
         public StorageCleaner(string home, string mfgVersionDirectory, string cachePath, IEnumerable<string> protect, Func<bool> running)
         {
-            logs = Path.GetFullPath(Path.Combine(home, "logs"));
+            this.home = Path.GetFullPath(home);
+            logs = Path.GetFullPath(Path.Combine(this.home, "logs"));
             mfg = Path.GetFullPath(mfgVersionDirectory);
             string version = Path.GetFileName(mfg);
             if (!Regex.IsMatch(version, @"^v\d+\.\d+\.\d+$")) throw new IOException("Unbekannter MFG-Cache.");
@@ -417,21 +422,53 @@ namespace NightFox
                         throw new InvalidOperationException("Auswahl hat sich geändert oder ist geschützt. Keine Datei gelöscht; bitte neu scannen.");
                 }
                 Idle();
+                if (DateTime.UtcNow < scan.started || DateTime.UtcNow >= scan.expires)
+                    throw new InvalidOperationException("Scan ist während der erneuten Prüfung abgelaufen. Keine Datei gelöscht.");
                 var result = new Result { before = Volumes() };
-                foreach (Item original in originals)
+                // A new audit file is created only after the full preflight.
+                // Flush intent before each irreversible action, even if the
+                // launcher crashes before it can display the result.
+                using (var auditPin = new PinnedDirectory(home))
                 {
-                    try
+                    result.auditPath = Path.Combine(home, "cleaner-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".log");
+                    using (var auditFile = new FileStream(result.auditPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                    using (var audit = new StreamWriter(auditFile, new UTF8Encoding(false), 4096, true))
                     {
-                        Idle();
-                        HeldFile held = c.held[original.path];
-                        held.Delete();
-                        held.Dispose();
-                        c.held.Remove(original.path);
-                        result.removed.Add(original);
-                        result.removedFiles++;
-                        result.removedBytes += original.bytes;
+                        audit.WriteLine("# NightFox storage cleanup " + DateTime.UtcNow.ToString("o"));
+                        audit.WriteLine("scan " + scanId);
+                        foreach (Item original in originals) audit.WriteLine("planned " + original.bytes + " " + original.path);
+                        audit.Flush(); auditFile.Flush(true);
+                        foreach (Item original in originals)
+                        {
+                            try
+                            {
+                                Idle();
+                                audit.WriteLine("attempt " + original.path);
+                                audit.Flush(); auditFile.Flush(true);
+                                HeldFile held = c.held[original.path];
+                                held.Delete();
+                                held.Dispose();
+                                c.held.Remove(original.path);
+                                result.removed.Add(original);
+                                result.removedFiles++;
+                                result.removedBytes += original.bytes;
+                                audit.WriteLine("removed " + original.bytes + " " + original.path);
+                                audit.Flush(); auditFile.Flush(true);
+                            }
+                            catch (Exception ex)
+                            {
+                                result.errors.Add(Path.GetFileName(original.path) + ": " + ex.Message);
+                                break;
+                            }
+                        }
+                        try
+                        {
+                            foreach (string error in result.errors) audit.WriteLine("error " + error);
+                            audit.WriteLine("finished " + result.removedFiles + " files, " + result.removedBytes + " logical bytes");
+                            audit.Flush(); auditFile.Flush(true);
+                        }
+                        catch (Exception ex) { result.errors.Add("Bereinigungsbericht: " + ex.Message); }
                     }
-                    catch (Exception ex) { result.errors.Add(Path.GetFileName(original.path) + ": " + ex.Message); break; }
                 }
                 result.ok = result.errors.Count == 0 && result.removedFiles == originals.Count;
                 result.after = Volumes();
