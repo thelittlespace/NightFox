@@ -130,6 +130,8 @@ pub fn run(
         let loaded = crate::mfg::load_if_requested(&asked, false);
         if crate::mfg::enabled("VICTORY_MFG_WINMM_PROXY") {
             anyhow::ensure!(loaded?, "WinMM proxy was requested but its MFG prerequisites were not met");
+        } else if crate::mfg::enabled("VICTORY_MFG_UNLOCKER") && asked.dlss && asked.framegen && !asked.fsr_framegen {
+            anyhow::ensure!(loaded?, "MFG Unlocker was requested but its prerequisites were not met");
         } else if let Err(why) = loaded {
             eprintln!("MFG Unlocker unavailable: {why:#}. Continuing with native graphics support only.");
         }

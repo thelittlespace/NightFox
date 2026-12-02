@@ -141,6 +141,14 @@ namespace NightFox
                 try { MfgProxy.CopyVerified(from, to, hash); }
                 catch (System.IO.IOException) { refused = true; }
                 Assert(refused && System.IO.File.ReadAllText(to) == "unrelated file", "Existing foreign file was overwritten");
+                string foreign = System.IO.Path.Combine(dir, "dxgi.dll");
+                System.IO.File.WriteAllText(foreign, "synthetic foreign executable");
+                refused = false;
+                try { MfgProxy.CheckRuntimeDirectory(dir, "nightfox-engine.exe", false); }
+                catch (System.IO.IOException) { refused = true; }
+                Assert(refused, "Unexpected executable accepted in managed proxy directory");
+                System.IO.File.Delete(foreign);
+                MfgProxy.CheckRuntimeDirectory(dir, "nightfox-engine.exe", false);
             }
             finally { System.IO.Directory.Delete(dir, true); }
         }

@@ -1681,22 +1681,39 @@ namespace NightFox
             ComboBox c = (ComboBox)sender;
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
-            string choice = o.Values[c.SelectedIndex];
+            ApplyChoice(o.Key, o.Values[c.SelectedIndex]);
+        }
+
+        // All frontends use the same validated option path, including confirmation
+        // for the third-party mod. No independent web UI setting semantics.
+        public bool ApplyChoice(string key, string choice)
+        {
+            Opt o = Array.Find(options, delegate(Opt item) { return item.Key == key; });
+            if (o == null || Array.IndexOf(o.Values, choice) < 0 || !boxes[key].Enabled)
+                return false;
             bool legacyFg = card.LegacyRtx && o.Key == "framegen" && Settings.IsDlssFg(choice);
             if (legacyFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
             {
                 MessageBox.Show(this, "Set the Streamline folder and enable DLSS before selecting MFG Frame Generation.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Fill();
-                return;
+                return false;
             }
             if (legacyFg && store.Get("mfg_unlocker", "0") != "1")
             {
                 if (MessageBox.Show(this, "DLSS Frame Generation on RTX 20/30 requires MFG Unlocker, an experimental third-party mod. Download it from its author's GitHub release on the next Play? NVIDIA does not support this.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 {
                     Fill();
-                    return;
+                return false;
                 }
                 store.Set("mfg_unlocker", "1");
+            }
+            // Enabling the unlocker directly is also an explicit opt-in, not
+            // merely selecting the multiplier. Do not consent on the user's behalf.
+            if (o.Key == "mfg_unlocker" && choice == "1" && store.Get("mfg_unlocker", "0") != "1" &&
+                MessageBox.Show(this, "Enable the experimental third-party MFG Unlocker from its author's GitHub release? NVIDIA does not support this. No game or system DLL will be overwritten.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                Fill();
+                return false;
             }
             store.Set(o.Key, choice);
             if (o.Key == "mfg_unlocker" && choice == "0")
@@ -1710,6 +1727,7 @@ namespace NightFox
             store.Save();
             Fill();
             if (Changed != null) Changed(o);
+            return true;
         }
     }
 
@@ -2094,7 +2112,51 @@ namespace NightFox
     // The mod is downloaded/verified by the existing get-mfg command.
     static class MfgProxy
     {
-        const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
+        public const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
+        public static readonly string CachedDll = Path.Combine(Store.Dir, "mfg-unlocker", "v1.7.2", "MFGUnlocker.dll");
+
+        public static bool Installed()
+        {
+            try { return File.Exists(CachedDll) && string.Equals(Sha256(CachedDll), Digest, StringComparison.OrdinalIgnoreCase); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        // A managed cache is not allowed to redirect writes outside its root.
+        internal static void RejectLink(string path)
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Refusing reparse point in managed MFG runtime: " + path);
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+
+        internal static void CheckRuntimeDirectory(string dir, string engineName, bool agility)
+        {
+            RejectLink(dir);
+            if (!Directory.Exists(dir)) return;
+            foreach (string file in Directory.GetFiles(dir))
+            {
+                RejectLink(file);
+                string name = Path.GetFileName(file);
+                string ext = Path.GetExtension(file);
+                if (string.Equals(name, engineName, StringComparison.OrdinalIgnoreCase) && !agility) continue;
+                if (!agility && string.Equals(name, "winmm.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                if (agility && (string.Equals(name, "D3D12Core.dll", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "d3d12SDKLayers.dll", StringComparison.OrdinalIgnoreCase))) continue;
+                if (string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".asi", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".ocx", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Unexpected executable file in managed MFG runtime: " + file);
+            }
+            if (!agility)
+            {
+                string sdk = Path.Combine(dir, "D3D12");
+                CheckRuntimeDirectory(sdk, engineName, true);
+            }
+        }
         public static readonly string Root = Path.Combine(Store.Dir, "mfg-proxy", "v1.7.2");
 
         public static bool Use(Store store, Dictionary<string, string> env)
@@ -2113,6 +2175,7 @@ namespace NightFox
         // Publish only a fully copied and verified file on the same volume.
         public static void CopyVerified(string source, string destination, string expected)
         {
+            RejectLink(destination);
             if (File.Exists(destination))
             {
                 if (!string.Equals(Sha256(destination), expected, StringComparison.OrdinalIgnoreCase))
@@ -2132,7 +2195,13 @@ namespace NightFox
 
         public static string Prepare(string engine, string originalDirectory)
         {
-            string dll = Path.Combine(Store.Dir, "mfg-unlocker", "v1.7.2", "MFGUnlocker.dll");
+            string dll = CachedDll;
+            RejectLink(Store.Dir);
+            RejectLink(Path.Combine(Store.Dir, "mfg-proxy"));
+            RejectLink(Root);
+            RejectLink(Path.Combine(Store.Dir, "mfg-unlocker"));
+            RejectLink(Path.GetDirectoryName(dll));
+            RejectLink(dll);
             if (!File.Exists(dll) || !string.Equals(Sha256(dll), Digest, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Verified MFG Unlocker is missing or changed; run get-mfg again.");
             string engineHash = Sha256(engine);
@@ -2151,6 +2220,7 @@ namespace NightFox
             using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
                 key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", "");
             string dir = Path.Combine(Root, key.Substring(0, 32));
+            CheckRuntimeDirectory(dir, Path.GetFileName(engine), false);
             Directory.CreateDirectory(dir);
             string target = Path.Combine(dir, Path.GetFileName(engine));
             CopyVerified(engine, target, engineHash);
@@ -2158,10 +2228,12 @@ namespace NightFox
             {
                 if (hashes[i].Length == 0) continue;
                 string dest = Path.Combine(dir, "D3D12");
+                RejectLink(dest);
                 Directory.CreateDirectory(dest);
                 CopyVerified(Path.Combine(d3d12, names[i]), Path.Combine(dest, names[i]), hashes[i]);
             }
             CopyVerified(dll, Path.Combine(dir, "winmm.dll"), Digest);
+            CheckRuntimeDirectory(dir, Path.GetFileName(engine), false);
             return target;
         }
     }
@@ -2687,14 +2759,15 @@ namespace NightFox
             return i;
         }
 
-        int RunTool(string arguments, Dictionary<string, string> env, string logFile, Action<string> line)
+        int RunTool(string arguments, Dictionary<string, string> env, string logFile, Action<string> line,
+            string engineOverride = null, int timeoutMilliseconds = 0)
         {
             object gate = new object();
             using (StreamWriter w = new StreamWriter(logFile, true, new UTF8Encoding(false)))
             using (Process p = new Process())
             {
                 w.AutoFlush = true;
-                p.StartInfo = Info(Victory, arguments, here, env);
+                p.StartInfo = Info(engineOverride ?? Victory, arguments, here, env);
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {
                     if (e.Data == null) return;
@@ -2707,9 +2780,18 @@ namespace NightFox
                 p.Start();
                 tool = p;
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                p.WaitForExit();
-                tool = null;
-                return p.ExitCode;
+                try
+                {
+                    if (timeoutMilliseconds > 0 && !p.WaitForExit(timeoutMilliseconds))
+                    {
+                        EndProcess(p);
+                        lock (gate) { w.WriteLine("Error: diagnostic process timed out."); }
+                        return -1;
+                    }
+                    p.WaitForExit(); // Drain asynchronous stdout and stderr.
+                    return p.ExitCode;
+                }
+                finally { tool = null; }
             }
         }
 
