@@ -4,6 +4,12 @@ on:
     paths:
       - 'launcher/manager/**'
       - 'scripts/build-manager.ps1'
+      - 'scripts/build-launcher.ps1'
+      - 'scripts/build-legacy-launcher.ps1'
+      - 'scripts/launcher-output.ps1'
+      - 'scripts/package-transaction.ps1'
+      - 'scripts/test-launcher-output.ps1'
+      - 'scripts/test-package-transaction.ps1'
       - 'branding/**'
       - '.github/workflows/manager.yml'
   workflow_dispatch:
@@ -28,7 +34,14 @@ jobs:
       - run: npm run build
       - name: Frontend logic tests
         run: npm test
-      - run: npm run release
+      - name: Build with the standard launcher script
+        shell: powershell
+        run: ..\..\scripts\build-launcher.ps1
+      - name: Packaging and update regression tests
+        shell: powershell
+        run: |
+          ..\..\scripts\test-package-transaction.ps1
+          ..\..\scripts\test-launcher-output.ps1
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:

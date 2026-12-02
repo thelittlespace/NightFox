@@ -26,7 +26,7 @@ const opts: {key:string;label:string;desc:string;values:[string,string][]}[]=[
  {key:"ambient",label:"Ambient lighting",desc:"Controls brightness in indirect lighting and shadows.",values:["0.6","0.8","1.0","1.3","1.6"].map(n=>[n,n] as [string,string])},
  {key:"profile",label:"Save profile",desc:"Separate save folders and settings for each player.",values:["1","2","3","4"].map(n=>[n,"Profile "+n] as [string,string])},
  {key:"priority",label:"Process priority",desc:"Applied on the next launch in this manager.",values:[["normal","Normal"],["above","Above normal"],["high","High"]]},
- {key:"build",label:"Engine build",desc:"Diagnostics requires victory-diag.exe and supports F2 captures.",values:[["release","Release"],["diag","Diagnostics"]]},
+ {key:"build",label:"Engine build",desc:"Diagnostics requires nightfox-engine-diag.exe or victory-diag.exe and supports F2 captures.",values:[["release","Release"],["diag","Diagnostics"]]},
  {key:"log",label:"Logging",desc:"Full logging is useful for bug reports.",values:[["full","Full"],["warn","Warnings only"]]}
 ];
 function Fox({size=38}:{size?:number}){return <img className="fox-mark" src={foxArtwork} width={size} height={size} alt="" draggable={false}/>}
@@ -140,7 +140,7 @@ export default function App(){
  const gpu=view?.specs.gpu;
  const issue=view?launchIssue(view):null;
  const checks=view?[
-   {name:"Victory engine",ok:view.engineReady,detail:"victory.exe next to NightFox.exe"},
+   {name:"Victory engine",ok:view.engineReady,detail:"nightfox-engine.exe or victory.exe next to NightFox.exe"},
    {name:"Game executable",ok:view.gameReady,detail:"Your own local game files"},
    {name:"Direct3D 12 runtime",ok:view.agilityReady,detail:"Windows 10 needs Microsoft Agility SDK"},
    {name:"Memory and page file",ok:view.commitMb>0&&!memoryWarning(view),detail:view.commitMb>0?((view.availableCommitMb/1024).toFixed(1)+" GB available / "+(view.commitMb/1024).toFixed(1)+" GB current limit"):"Memory information unavailable"},
@@ -230,7 +230,7 @@ export default function App(){
     else if(next==="restart")void action(api.restart);
     else void loadControls(next==="defaultControls");
   }}>
-   <p>{dialog==="memory"?"The current Windows commit limit or remaining commit memory is below NightFox's recommendation. Close memory-intensive programs or review the page file. Launching may fail.":dialog==="recommended"?"Resolution is selected using detected VRAM. Experimental frame generation is disabled and the 30 fps target is used, with DLSS Balanced if available. Existing saves and paths are unchanged.":dialog==="agility"?"NightFox will ask victory.exe to retrieve Microsoft's signed Agility SDK from NuGet. No game files will be downloaded.":dialog==="restart"?"The current game process will stop and NightFox will start the same configuration again. Unsaved in-game progress may be lost.":dialog==="defaultControls"?"Your unsaved control edits will be replaced by the engine defaults. They will only be written when you press Save controls.":"Your unsaved control edits will be discarded and the saved controls will be loaded."}</p>
+   <p>{dialog==="memory"?"The current Windows commit limit or remaining commit memory is below NightFox's recommendation. Close memory-intensive programs or review the page file. Launching may fail.":dialog==="recommended"?"Resolution is selected using detected VRAM. Experimental frame generation is disabled and the 30 fps target is used, with DLSS Balanced if available. Existing saves and paths are unchanged.":dialog==="agility"?"NightFox will ask the engine to retrieve Microsoft's signed Agility SDK from NuGet. No game files will be downloaded.":dialog==="restart"?"The current game process will stop and NightFox will start the same configuration again. Unsaved in-game progress may be lost.":dialog==="defaultControls"?"Your unsaved control edits will be replaced by the engine defaults. They will only be written when you press Save controls.":"Your unsaved control edits will be discarded and the saved controls will be loaded."}</p>
   </ConfirmDialog>}
  </div></MotionConfig>
 }

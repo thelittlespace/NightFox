@@ -4,7 +4,7 @@ use sha2::{Digest,Sha256};
 use std::{
     collections::BTreeMap, fs::{self,File,OpenOptions},
     io::{BufRead,BufReader,Write}, os::windows::{process::CommandExt,io::AsRawHandle},
-    path::Path, process::{Child,Command,Stdio},
+    path::{Path,PathBuf}, process::{Child,Command,Stdio},
     sync::{Arc,Mutex}, time::{Duration,SystemTime,UNIX_EPOCH},
 };
 use tauri::{AppHandle,Emitter,Manager};
@@ -96,6 +96,11 @@ impl Run {
         }
     }
 }
+/// Accept both the original NightFox package naming and previous Victory builds.
+pub fn engine_path(here:&Path,diag:bool)->PathBuf{
+    let names=if diag{["nightfox-engine-diag.exe","victory-diag.exe"]}else{["nightfox-engine.exe","victory.exe"]};
+    names.iter().map(|name|here.join(name)).find(|p|p.is_file()).unwrap_or_else(||here.join(names[0]))
+}
 fn command(engine:&Path,env:&BTreeMap<String,String>)->Command{
     let mut c=Command::new(engine);
     c.current_dir(engine.parent().unwrap_or(engine)).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -106,7 +111,7 @@ fn process(app:&AppHandle,run:&Arc<Run>,engine:&Path,args:&[&str],env:&BTreeMap<
     let title=match stage{"shaders"=>"Translating shaders","warm"=>"Compiling pipelines","agility"=>"Installing Direct3D 12 runtime",_=>"Starting game"};
     run.stage(app,stage,title)?;
     let writer=Arc::new(Mutex::new(OpenOptions::new().create(true).append(true).open(log).map_err(err)?));
-    writeln!(writer.lock().unwrap(),"> victory.exe {}",args.join(" ")).map_err(err)?;
+    writeln!(writer.lock().unwrap(),"> {} {}",engine.file_name().unwrap_or_default().to_string_lossy(),args.join(" ")).map_err(err)?;
     let (out,stderr)={
         // Stage, cancellation, skip and child publication share one mutex.
         let mut i=run.inner.lock().unwrap();
@@ -190,7 +195,7 @@ fn engine_is_diag(app:&AppHandle)->bool{
 }
 pub fn agility(app:&AppHandle,run:&Arc<Run>,here:&Path)->Result<(),String>{
     fs::create_dir_all(config::logs()).map_err(err)?;
-    process(app,run,&here.join("victory.exe"),&["get-d3d12"],&BTreeMap::new(),&config::logs().join("get-d3d12.log"),"agility","normal")?;
+    process(app,run,&engine_path(here,false),&["get-d3d12"],&BTreeMap::new(),&config::logs().join("get-d3d12.log"),"agility","normal")?;
     if !here.join("D3D12").join("D3D12Core.dll").is_file(){return Err("Microsoft runtime is still missing.".into());}
     Ok(())
 }
@@ -210,7 +215,7 @@ fn has_cache(env:&BTreeMap<String,String>)->bool{
 }
 pub fn play(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path)->Result<(),String>{
     let exe=Path::new(get(c,"game_exe"));let folder=exe.parent().ok_or("Invalid game path")?;
-    let engine=here.join(if get(c,"build")=="diag"{"victory-diag.exe"}else{"victory.exe"});
+    let engine=engine_path(here,get(c,"build")=="diag");
     fs::create_dir_all(config::logs()).map_err(err)?;
     // The engine uses its own defaults if controls.txt is absent. Never race a live save.
     let env=config::environment(c,specs,exe);let mut tools=env.clone();
@@ -236,6 +241,17 @@ pub fn play(app:&AppHandle,run:&Arc<Run>,c:&Config,specs:&Specs,here:&Path)->Res
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn accepts_original_and_previous_engine_filenames(){
+        let dir=tempfile::tempdir().unwrap();
+        let p=dir.path();
+        assert_eq!(engine_path(p,false),p.join("nightfox-engine.exe"));
+        fs::write(p.join("victory.exe"),"legacy").unwrap();
+        assert_eq!(engine_path(p,false),p.join("victory.exe"));
+        fs::write(p.join("nightfox-engine.exe"),"nightfox").unwrap();
+        assert_eq!(engine_path(p,false),p.join("nightfox-engine.exe"));
+        fs::write(p.join("victory-diag.exe"),"diag").unwrap();
+        assert_eq!(engine_path(p,true),p.join("victory-diag.exe"));
+    }
     #[test]fn one_operation_at_a_time(){
         let run=Run::default();assert!(!run.busy());run.begin("Preparing").unwrap();assert!(run.begin("Again").is_err());
         run.cancel();assert!(run.snapshot().stopping);assert!(run.check().is_err());assert!(run.restart().is_err());

@@ -27,7 +27,7 @@ export function optionDisabled(view:View,key:string,value:string):boolean{
 }
 export function launchIssue(view:View):string|null {
  if(view.configError)return view.configError;
- if(!view.engineReady)return "The Victory engine (victory.exe) is missing next to NightFox.exe.";
+ if(!view.engineReady)return "The NightFox engine (nightfox-engine.exe or victory.exe) is missing next to NightFox.exe.";
  if(!view.agilityReady)return "Install the Microsoft Direct3D 12 runtime in System.";
  const c=view.config;
  if(c.build==="diag"&&!view.diagReady)return "The diagnostic engine is missing. Select Release in Settings.";

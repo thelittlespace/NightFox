@@ -44,8 +44,8 @@ fn view(s: &AppState) -> View {
     let here=engine_dir();
     let run=s.run.snapshot();
     View {
-        specs:s.specs.clone(), engine_ready:here.join("victory.exe").is_file(),
-        diag_ready:here.join("victory-diag.exe").is_file(),
+        specs:s.specs.clone(), engine_ready:launch::engine_path(&here,false).is_file(),
+        diag_ready:launch::engine_path(&here,true).is_file(),
         dlss_ready:config::dlss_ready(&c,&s.specs),
         game_ready:Path::new(get(&c,"game_exe")).is_file(),
         agility_ready:s.specs.os_build>=22000 || s.specs.os_build==0 || here.join("D3D12").join("D3D12Core.dll").is_file(),
@@ -76,7 +76,7 @@ fn set_path(kind:String,path:String,s:State<'_,AppState>)->Result<View,String>{
     if s.run.busy() { return Err("Stop the game first.".into()); }
     let p=PathBuf::from(&path);
     if !p.is_absolute(){return Err("Select an absolute path.".into());}
-    if kind=="game" && ["victory.exe","victory-diag.exe","nightfox.exe","foxhound.exe"].iter().any(|name|p.file_name().is_some_and(|n|n.eq_ignore_ascii_case(name))){return Err("Select the game executable, not the manager or compatibility engine.".into());}
+    if kind=="game" && ["victory.exe","victory-diag.exe","nightfox-engine.exe","nightfox-engine-diag.exe","nightfox.exe","foxhound.exe"].iter().any(|name|p.file_name().is_some_and(|n|n.eq_ignore_ascii_case(name))){return Err("Select the game executable, not the manager or compatibility engine.".into());}
     if kind=="cache" { let canonical=std::fs::canonicalize(&p).map_err(err)?; if canonical.ancestors().any(|a|a.join(".victory-root").is_file()){return Err("Cache must be outside the source repository.".into());} }
     let key=match kind.as_str(){
         "game" if p.is_file() && p.extension().is_some_and(|x|x.eq_ignore_ascii_case("exe"))=>"game_exe",
@@ -134,11 +134,11 @@ fn force_preload(s:State<'_,AppState>)->Result<(),String>{
 fn start(app:tauri::AppHandle,s:State<'_,AppState>,accept_memory:bool)->Result<(),String>{
     let _gate=s.gate.lock().unwrap(); writable(&s)?;
     let v=view(&s);
-    if !v.engine_ready || !v.game_ready {return Err("Select your own game executable and install victory.exe next to NightFox.exe.".into());}
+    if !v.engine_ready || !v.game_ready {return Err("Select your own game executable and install nightfox-engine.exe or victory.exe next to NightFox.exe.".into());}
     if !v.agility_ready {return Err("Install the Microsoft Agility SDK using the prerequisite check first.".into());}
     if ((v.commit_mb>0 && v.commit_mb<52*1024)||(v.commit_mb>0&&v.available_commit_mb<32*1024)) && !accept_memory {return Err("Current commit limit or available commit memory is low. Review the prerequisite warning.".into());}
     let cfg=v.config; let specs=s.specs.clone(); let run=s.run.clone();
-    if get(&cfg,"build")=="diag" && !v.diag_ready {return Err("victory-diag.exe is missing.".into());}
+    if get(&cfg,"build")=="diag" && !v.diag_ready {return Err("The diagnostic engine is missing.".into());}
     config::validate_launch(&cfg,&specs,&engine_dir())?;
     run.begin("Preparing game")?;
     let worker=run.clone();let handle=app.clone();
@@ -154,7 +154,7 @@ fn start(app:tauri::AppHandle,s:State<'_,AppState>,accept_memory:bool)->Result<(
 #[tauri::command]
 fn fetch_agility(app:tauri::AppHandle,s:State<'_,AppState>)->Result<(),String>{
     let _gate=s.gate.lock().unwrap();
-    if !engine_dir().join("victory.exe").is_file(){return Err("victory.exe is missing.".into());}
+    if !launch::engine_path(&engine_dir(),false).is_file(){return Err("NightFox engine is missing.".into());}
     let run=s.run.clone();run.begin("Installing Microsoft runtime")?;
     let worker=run.clone();let handle=app.clone();
     if let Err(e)=std::thread::Builder::new().name("nightfox-agility".into()).spawn(move||{let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||launch::agility(&handle,&worker,&engine_dir()))).unwrap_or_else(|_|Err("Runtime installation failed unexpectedly.".into()));worker.finish(&handle,result);}){let message=err(e);run.finish(&app,Err(message.clone()));return Err(message);}
