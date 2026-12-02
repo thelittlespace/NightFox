@@ -1,28 +1,32 @@
-# foxhound
+<p align="center"><img src="branding/nightfox.png" width="128" height="128" alt="NightFox logo"></p>
+
+# NightFox
+
+An independent [Foxhound fork](https://github.com/readmet3xt-lab/foxhound), maintained by [thelittlespace](https://github.com/thelittlespace), with its own NightFox identity, modern Windows launcher and optional 2x–6x MFG Unlocker. It preserves the upstream GPL-3.0-or-later license and credits. NightFox is not affiliated with Mozilla.
 
 A fork of an open-source compatibility layer (see *Credits*) that runs an Xbox Series title
-natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
+natively on Windows from files **you** supply. NightFox is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
 DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
 stalls at scene cuts.
 
 > **This repository contains no game files, code or assets.** You need your own legally obtained copy of the
-> title. foxhound is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox,
+> title. NightFox is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox,
 > NVIDIA or AMD. Official downloads come only from this repository's
-> [Releases](https://github.com/readmet3xt-lab/foxhound/releases); bundles elsewhere that include game files are
+> [Releases](https://github.com/thelittlespace/NightFox/releases); bundles elsewhere that include game files are
 > not ours. See [What is and is not here](#what-is-and-is-not-here) and [docs/asset-policy.md](docs/asset-policy.md).
 
 ## Quick start: the ready-made program
 
-No tools, no build, no AI assistant. You need your own copy of the title and about 10 minutes.
+If a NightFox release is available, no compiler is needed. Otherwise build the current NightFox branch using the instructions below. You need your own legally obtained copy of the title.
 
-1. Download `foxhound-windows-x64.zip` from the [latest release](https://github.com/readmet3xt-lab/foxhound/releases)
-   and unpack it anywhere. It holds `Foxhound.exe` (the launcher), `victory.exe` (the layer), a README and the
+1. Download `nightfox-windows-x64.zip` from the [NightFox releases](https://github.com/thelittlespace/NightFox/releases) (when published)
+   and unpack it anywhere. It holds `NightFox.exe` (the launcher), `nightfox-engine.exe` (the layer), a README and the
    licence. Nothing of the title and nothing of NVIDIA's is in it.
-2. Start `Foxhound.exe`. Windows may warn about an unknown publisher (the programs are not signed): "More info",
+2. Start `NightFox.exe`. Windows may warn about an unknown publisher (the programs are not signed): "More info",
    then "Run anyway". The release notes give each file's SHA-256, and you can build both programs yourself
    (below).
 3. The first start asks once for **the folder that holds your copy of the title** (the folder with its `.exe`;
-   the folder above it is found too) and puts a shortcut "Foxhound" on the desktop.
+   the folder above it is found too) and puts a shortcut "NightFox" on the desktop.
 4. Choose your settings and press **Play**:
 
    | Setting | Choices |
@@ -37,19 +41,19 @@ No tools, no build, no AI assistant. You need your own copy of the title and abo
    | Dark areas | how much of the indirect-light estimate is used (ray tracing is off) |
    | Frame rate | 30 fps (the title's own), 40, 60 (see *What frame rate will I get?*) |
    | Process priority, Log, further switches | as named |
-   | Layer build | Release, or Diagnostics if you built `victory-diag.exe` and put it beside the launcher: F2 then saves the frame being drawn for a bug hunt |
+   | Layer build | Release, or Diagnostics if you built `nightfox-engine-diag.exe` and put it beside the launcher: F2 then saves the frame being drawn for a bug hunt |
 
    **DLSS and Frame Generation are greyed out** until the launcher knows where NVIDIA's Streamline SDK is.
    NVIDIA's licence does not let us ship it, so you download it once: `streamline-sdk-v2.14.16.zip` from
    <https://github.com/NVIDIA-RTX/Streamline/releases>, unpack it anywhere, then in the launcher window press the
    button in the **Streamline folder** row and choose the unpacked folder (or its `bin\x64`, which holds
-   `sl.interposer.dll`). A folder named `streamline` beside `Foxhound.exe` is found without asking. No other
+   `sl.interposer.dll`). A folder named `streamline` beside `NightFox.exe` is found without asking. No other
    DLL is needed for native DLSS.
 
    **RTX 20/30 (including RTX 2070):** set DLSS to Balanced, turn **MFG Unlocker** on, then choose Frame Generation 2x (try 3x through 6x only if stable). Play with DLSS Frame Generation selected downloads and verifies the optional [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) v1.7.2; it is not official NVIDIA support and has not been tested on this fork. Enable Windows hardware-accelerated GPU scheduling and restart Windows if necessary. F1 exposes the same settings; restart the game to apply changes. In MFG Unlocker's own Backspace menu use **Follow game** so the mod honors the launcher multiplier. To disable the mod, turn MFG Unlocker off and restart. AMD FSR 3 remains an independent alternative. See [DLSS setup and MFG troubleshooting](docs/dlss.md#optional-mfg-unlocker-for-rtx-2030).
 
 5. Behind a loading screen the launcher translates the title's shaders (2 to 5 minutes, once per version of
-   foxhound) and compiles the pipelines earlier runs asked for (seconds; minutes after an update of foxhound or
+   NightFox) and compiles the pipelines earlier runs asked for (seconds; minutes after an update of NightFox or
    of the graphics driver). Then the game starts.
 6. While playing, **F1** opens the settings. Each one says whether it takes effect "at once" or "after restart";
    "Restart the game" and "Quit the game" are in the same menu.
@@ -73,20 +77,28 @@ You need about 30 minutes and 10 GB of free disk space.
 
    Close the window and open a new one, so that `git` and `cargo` are found.
 
-2. **Get foxhound and build the release folder** (10-15 minutes the first time):
+2. **Get NightFox and build the release folder** (10-15 minutes the first time):
 
    ```powershell
-   git clone https://github.com/readmet3xt-lab/foxhound
-   cd foxhound
+   git clone https://github.com/thelittlespace/NightFox
+   cd NightFox
    .\scripts\build-launcher.ps1 -Package
    ```
 
    If PowerShell answers that running scripts is disabled, allow your own scripts once with
    `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` and start again. The folder
-   `target\foxhound-windows-x64` is what the release's .zip holds: start `Foxhound.exe` in it.
+   `target\nightfox-windows-x64` is what the release's .zip holds: start `NightFox.exe` in it.
 
-Without the launcher: `cargo build --release --locked -p victory`, then `scripts\play-foxhound.ps1 -Exe <your
+Without the launcher: `cargo build --release --locked -p nightfox-engine`, then `scripts\play-nightfox.ps1 -Exe <your
 copy's folder or .exe>` (see *Run*).
+
+## NightFox development and migration
+
+- Stable releases come from `main`; feature branches are reviewed separately. `feature/mfg-unlocker` retains the tested installer fix. `feature/nightfox-branding` is stacked on that branch so it can be tested with MFG intact; merge MFG before the branding PR.
+- To test the combined branch, run `git switch feature/nightfox-branding` (after fetching) and `./scripts/build-launcher.ps1 -Package`.
+- Launcher: `NightFox.exe`; engine: `nightfox-engine.exe`; packages: `nightfox-windows-x64.zip`. Graphics, Performance and System tabs are shared by the launcher and F1 menu.
+- New settings and logs are under `%LOCALAPPDATA%\NightFox`; old launcher settings and controls are imported if no NightFox settings exist. A new desktop shortcut is created. Existing legacy save folders are used if the corresponding NightFox save folder does not exist; nothing is moved or deleted. New caches are rebuilt. Old third-party mods are not automatically copied. The MFG installer downloads and verifies its own versioned cache.
+- Use `nightfox.toml` (or `nightfox.example.toml` as a starting point) and `NIGHTFOX_*` environment aliases for the engine. Existing `victory.toml` and `VICTORY_*` switches remain compatible. Internal `victory-*` Rust crate names and protocols are retained for painless upstream merges.
 
 ## Where it stands
 
@@ -137,7 +149,7 @@ What is known to be wrong:
   not the objects on or above it.
 - **First run:** every scene compiles its pipelines the first time it is shown on your PC: for about a minute the
   picture runs at a few frames a second and objects, faces among them, are missing. Once per scene. After an
-  update of foxhound or of the graphics driver, or from a new folder, the driver compiles them all again on the
+  update of NightFox or of the graphics driver, or from a new folder, the driver compiles them all again on the
   loading screen (16 minutes for 88,604 pipelines here; "Skip" starts the game without waiting).
 - **Start of a new game:** the picture stands still for 1 to 2 s at the first 3D picture (4 s before this
   release), a few frames of another scene show after it, and the first shot is too dark for about 4 s.
@@ -361,15 +373,15 @@ fast cores and a large cache matters more than the GPU. Reports from the first p
 **I have an AMD card.** It runs, but this fork's choices are made for NVIDIA cards. Try
 [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD), which is tuned on AMD cards.
 
-**Does the game save?** Yes. Saves are in `%LOCALAPPDATA%\victory\data` and are kept between builds.
+**Does the game save?** Yes. New saves are in `%LOCALAPPDATA%\NightFox\data` and are kept between builds. An existing legacy `%LOCALAPPDATA%\victory\data` remains in use if no NightFox save directory exists.
 
 **Is this safe to run?** The release's two programs are built from this source by `scripts\build-launcher.ps1
 -Package`; the release notes give their SHA-256, and you can build them yourself and compare what they do. They
 are not signed, so Windows SmartScreen warns once. Neither goes online. They read your copy of the title and
-write caches, logs and saves under `%LOCALAPPDATA%\victory` and settings and logs under
-`%LOCALAPPDATA%\foxhound`; the launcher also makes one desktop shortcut. Nothing else.
+write caches, logs and saves under `%LOCALAPPDATA%\NightFox` and settings and logs under
+`%LOCALAPPDATA%\NightFox`; the launcher also makes one desktop shortcut. Nothing else.
 
-**"My antivirus flags Foxhound.exe."** The launcher of 0.2.0-pre.2 was flagged by 3 of 68 engines on
+**"My antivirus flags NightFox.exe."** The launcher of 0.2.0-pre.2 was flagged by 3 of 68 engines on
 VirusTotal (Symantec ML.Attribute.HighConfidence, Bkav and SecureAge: machine-learning and generic verdicts). It
 did things malware also does: it read F1 and F2 while another program was in front, forced its menu to the front,
 changed another program's window, made the desktop shortcut through the Windows Script Host and ended processes
@@ -377,15 +389,15 @@ with `taskkill`. Since 0.2.0-pre.3 the game's own window handles F1, F2 and its 
 none of those things. Neither program is signed (a code-signing certificate costs money every year). The release
 lists the SHA-256 of every file, and the source builds both programs with one script, so you can compare.
 
-**"Error: reading ...: Access is denied. (os error 5)".** `victory run` was given a folder where it wanted the
+**"Error: reading ...: Access is denied. (os error 5)".** `nightfox-engine run` was given a folder where it wanted the
 title's `.exe` (Windows answers a read of a folder that way). Since 2026-11-27 a folder is accepted and the
 executable in it is used; the launcher asks for the folder only.
 
 **I get 10 to 15 fps on a card like yours.** Three things to check. (1) The first run compiles pipelines while
-you play (see *Quick start*): judge the second run. (2) The switch set matters: started with plain `victory run`
+you play (see *Quick start*): judge the second run. (2) The switch set matters: started with plain `nightfox-engine run`
 or another fork's script, most of what makes this fork fast is off. The launcher sets all of it. (3) Under 32 GB
 of RAM or under 12 GB of VRAM the Series X profile swaps: choose "1080p class". If it is still slow, open an
-issue with the newest file of `%LOCALAPPDATA%\foxhound\logs` (launcher: "Logs").
+issue with the newest file of `%LOCALAPPDATA%\NightFox\logs` (launcher: "Logs").
 
 **Where do I get the title?** From your own console and your own purchase. No game files are here, none are
 linked, and requests for them are closed without an answer.
@@ -393,9 +405,9 @@ linked, and requests for them are closed without an answer.
 ## What you need
 
 - **Windows 11 or Windows 10** (x64), a CPU with AVX2, 32 GB of RAM or more, an SSD. Windows 10's own Direct3D 12
-  lacks the Shader Model 6.6 descriptor heaps that every translated shader uses. There `victory.exe` loads
+  lacks the Shader Model 6.6 descriptor heaps that every translated shader uses. There `nightfox-engine.exe` loads
   Microsoft's newer runtime (the D3D12 Agility SDK) from a `D3D12` folder beside it: `scripts\get-d3d12.ps1 -Dir
-  <the folder of victory.exe>` fetches it from nuget.org and keeps it only when Microsoft signed it
+  <the folder of nightfox-engine.exe>` fetches it from nuget.org and keeps it only when Microsoft signed it
   (`build-launcher.ps1 -Package` puts `agility\D3D12` into the release folder). On Windows 10 without it the
   launcher offers to fetch it before the first start; without the folder the program says so and stops. Tested on
   Windows 10 22H2.
@@ -416,17 +428,17 @@ linked, and requests for them are closed without an answer.
 ## Build
 
 ```powershell
-git clone https://github.com/readmet3xt-lab/foxhound
-cd foxhound
-cargo build --release --locked -p victory
+git clone https://github.com/thelittlespace/NightFox
+cd NightFox
+cargo build --release --locked -p nightfox-engine
 ```
 
 The diagnostics build (frame timelines, captures, GPU timing) is optional:
-`cargo build --locked --profile diag -p victory --features diagnostics`.
+`cargo build --locked --profile diag -p nightfox-engine --features diagnostics`.
 
 ## Set up
 
-1. **Point it at your copy.** Copy `victory.example.toml` to `victory.toml` (git-ignored) and set `game_dir` to
+1. **Point it at your copy.** Copy `nightfox.example.toml` to `nightfox.toml` (git-ignored) and set `game_dir` to
    your copy's folder. Keep your files **outside** this repository; the tools refuse otherwise.
 
    ```toml
@@ -436,14 +448,14 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
 
 2. **DLSS (optional, recommended on RTX).** Download the Streamline SDK release from
    <https://github.com/NVIDIA-RTX/Streamline/releases> (tested: `streamline-sdk-v2.14.16.zip`; it comes under
-   NVIDIA's RTX SDK license, which you accept yourself), unpack it **outside** the repository, and point foxhound
+   NVIDIA's RTX SDK license, which you accept yourself), unpack it **outside** the repository, and point NightFox
    at its `bin\x64` folder:
 
    ```powershell
    [Environment]::SetEnvironmentVariable('VICTORY_STREAMLINE_DIR', 'D:\sdk\streamline-sdk-v2.14.16\bin\x64', 'User')
    ```
 
-   Check it without the title: `target\release\victory.exe upscaler-check --device` (and `--present` for Frame
+   Check it without the title: `target\release\nightfox-engine.exe upscaler-check --device` (and `--present` for Frame
    Generation). Details: [docs/dlss.md](docs/dlss.md). Without Streamline the launcher runs without DLSS.
 
 3. **Nothing else.** The launcher translates the shaders and compiles the pipelines before each start
@@ -451,12 +463,12 @@ The diagnostics build (frame timelines, captures, GPU timing) is optional:
 
 ## Run
 
-`Foxhound.exe` (see *Quick start*) is the way meant for playing. `Foxhound.exe --play` starts at once with the
+`NightFox.exe` (see *Quick start*) is the way meant for playing. `NightFox.exe --play` starts at once with the
 saved settings; `--game <folder>` sets the game folder. The script below does the same from PowerShell, for
 development:
 
 ```powershell
-.\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy'
+.\scripts\play-nightfox.ps1 -Exe 'D:\Games\MyCopy'
 ```
 
 | Option | What |
@@ -474,12 +486,12 @@ development:
 Full screen: start the game, then run `.\scripts\fullscreen.ps1` in another window (borderless, the size of the
 monitor the game is on).
 
-Logs go to `%LOCALAPPDATA%\victory\logs`, saves to `%LOCALAPPDATA%\victory\data`. Close the game window to quit.
+Logs go to `%LOCALAPPDATA%\NightFox\logs`, saves to `%LOCALAPPDATA%\NightFox\data`. Close the game window to quit.
 
 ### Shaders and pipelines
 
-Before the game window opens the launcher runs `victory.exe shaders` (the title's shaders translated, once per
-build of foxhound and per set of switches: 2-4 minutes) and `victory.exe warm` (every pipeline that earlier sessions
+Before the game window opens the launcher runs `nightfox-engine.exe shaders` (the title's shaders translated, once per
+build of NightFox and per set of switches: 2-4 minutes) and `nightfox-engine.exe warm` (every pipeline that earlier sessions
 asked for, compiled by the GPU driver: seconds, or minutes after a new build or driver). It runs both with the
 switches of the run itself; translations made with other switches are not found by the run. Runs write down every
 pipeline the title makes (`VICTORY_PIPELINE_BOOK=1`), so a scene stutters at most the first time it is ever seen.
@@ -489,7 +501,7 @@ The NVIDIA driver keeps its compiled pipelines **per program path**: a build run
 ## Switches worth knowing
 
 Every `VICTORY_...` switch is described in a comment where the code reads it. The launcher's full set is in
-`scripts/play-foxhound.ps1`; these are the ones foxhound added or changed:
+`scripts/play-nightfox.ps1`; these are the ones NightFox added or changed:
 
 | Switch | Launcher | What |
 |---|---|---|
@@ -565,6 +577,7 @@ checks the asset policy.
 A tree of other people's work with more on top. This repository starts from one commit; the history of the work
 before it is in the projects named here, whose authors wrote most of this code.
 
+- **[Foxhound](https://github.com/readmet3xt-lab/foxhound)** by readmet3xt-lab and its contributors: the direct upstream, Windows launcher, compatibility work and optimizations.
 - **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its contributors: the loader, the runtime
   services, the Direct3D 12 back end and the shader recompiler.
 - **[fxceless/victory-fork](https://github.com/fxceless/victory-fork)** and the people whose pull requests it carries.
@@ -595,7 +608,7 @@ before it is in the projects named here, whose authors wrote most of this code.
 
 ## Mods
 
-Every `.dll` in `%LOCALAPPDATA%\victory\mods` is loaded, in name order, just before the title starts (PR #37, by
+Every `.dll` in `%LOCALAPPDATA%\NightFox\mods` is loaded, in name order, just before the title starts (PR #37, by
 openragee). Each is named in the log, loaded or not. A mod runs inside the game's process with full access: only
 put DLLs there that you trust, and say so when you report a crash.
 
@@ -605,16 +618,16 @@ put DLLs there that you trust, and say so when you report a crash.
   screenshots or footage, and no links to any of them. The places the image patches change are checked against
   the length and BLAKE3 hash of the stock bytes, not against copies of them; shader identifiers in the code are
   hashes and short names the layer looks for in your copy at run time.
-- foxhound is a compatibility layer: it reads the files of **your own, legally obtained copy**, translates its
+- NightFox is a compatibility layer: it reads the files of **your own, legally obtained copy**, translates its
   graphics commands and shaders on your PC while it runs, and keeps the translations in a cache folder on your PC.
-  Nothing it makes from your copy is uploaded or shared; neither program goes online.
+  Nothing it makes from your copy is uploaded or shared. The optional MFG installer and the Windows 10 runtime setup contact their respective download sources when requested.
 - It is meant only for a copy of the title that you own and may run. It contains no game files, keys or
   decryption, and no tools or instructions to obtain, decrypt or extract a copy. Requests for game files, or posts
   that link to them, are deleted.
 - **Official downloads come only from this repository's
-  [Releases](https://github.com/readmet3xt-lab/foxhound/releases).** Repacks or bundles distributed elsewhere,
+  [Releases](https://github.com/thelittlespace/NightFox/releases).** Repacks or bundles distributed elsewhere,
   especially ones that include game files, are not made, checked or endorsed by this project.
-- foxhound is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox, NVIDIA or AMD.
+- NightFox is not affiliated with or endorsed by the title's developer or publisher, Microsoft/Xbox, NVIDIA or AMD.
   Names and trademarks belong to their owners.
 - It is provided as is, without warranty of any kind (see [LICENSE](LICENSE)). Nothing here is legal advice.
 

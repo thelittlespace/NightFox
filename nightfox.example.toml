@@ -1,0 +1,19 @@
+# Copy to `nightfox.toml` (git-ignored) and point it at YOUR files.
+# Every path must be OUTSIDE the repository; the tools refuse otherwise.
+# Environment variables (shown below) take precedence over this file.
+# VICTORY_CONFIG selects a different config file.
+
+[paths]
+# Your own copy of the title.     env: NIGHTFOX_GAME_DIR
+game_dir = 'D:\nightfox-data\game'
+
+# Derived data. Default: %LOCALAPPDATA%\NightFox\cache.   env: NIGHTFOX_CACHE_DIR
+# cache_dir = 'D:\nightfox-data\cache'
+
+# What titles save (persistent local storage), kept apart from the cache.
+# Default: %LOCALAPPDATA%\NightFox\data.   env: NIGHTFOX_DATA_DIR
+# data_dir = 'D:\nightfox-data\data'
+
+# Other Xbox Series titles used to test platform-level code.
+# env: NIGHTFOX_TEST_TITLES (separated by ';')
+test_titles = []

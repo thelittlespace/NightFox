@@ -1,11 +1,11 @@
-name: CI
+name: NightFox CI
 
 on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, feature/nightfox-branding]
 
 permissions:
   contents: read
@@ -38,3 +38,21 @@ jobs:
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests
         run: cargo test --workspace --locked
+
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nightfox-package
+      - name: Build NightFox Windows package
+        shell: powershell
+        run: .\scripts\build-launcher.ps1 -Package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightfox-windows-x64
+          path: target/nightfox-windows-x64.zip
+          if-no-files-found: error

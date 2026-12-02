@@ -23,14 +23,14 @@ fn directory() -> Result<PathBuf> {
         .filter(|value| !value.is_empty())
         .context("LOCALAPPDATA is not set")?;
     // Separate from VIctory-NVIDIA's own installation, and from other mod versions.
-    Ok(PathBuf::from(home).join("foxhound").join("mfg-unlocker").join(VERSION))
+    Ok(PathBuf::from(home).join("NightFox").join("mfg-unlocker").join(VERSION))
 }
 
 /// Run the embedded installer, including verification of a previously cached DLL.
 /// The temporary directory is unique and removed when this command finishes.
 pub(crate) fn get_mfg() -> Result<PathBuf> {
     let dir = directory()?;
-    let temp = tempfile::Builder::new().prefix("foxhound-mfg-").tempdir()
+    let temp = tempfile::Builder::new().prefix("nightfox-mfg-").tempdir()
         .context("creating temporary directory for the MFG installer")?;
     let script = temp.path().join("get-mfg-unlocker.ps1");
     std::fs::write(&script, FETCH).with_context(|| format!("writing {}", script.display()))?;
@@ -80,7 +80,7 @@ fn warn_proxy_mods() {
     let Some(here) = std::env::current_exe().ok().and_then(|path| path.parent().map(std::path::Path::to_path_buf)) else { return };
     for name in ["MFGUnlocker.dll", "RTXMFG.dll", "winmm.dll", "version.dll", "dxgi.dll", "d3d12.dll", "dinput8.dll", "winhttp.dll", "xinput1_4.dll"] {
         if here.join(name).is_file() {
-            eprintln!("MFG Unlocker: possible manual mod beside victory.exe ({name}); use only one MFG installation. Do not delete unrelated game/system DLLs.");
+            eprintln!("MFG Unlocker: possible manual mod beside nightfox-engine.exe ({name}); use only one MFG installation. Do not delete unrelated game/system DLLs.");
         }
     }
 }

@@ -2,7 +2,7 @@
 # with synthetic text fixtures only. No NVIDIA or MFG DLL is downloaded or run.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$root = Join-Path ([IO.Path]::GetTempPath()) ('foxhound-mfg-test [' + [Guid]::NewGuid().ToString('N') + ']')
+$root = Join-Path ([IO.Path]::GetTempPath()) ('nightfox-mfg-test [' + [Guid]::NewGuid().ToString('N') + ']')
 [IO.Directory]::CreateDirectory($root) | Out-Null
 function Assert-Mfg([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -36,13 +36,13 @@ function New-TestZip([string]$Archive, [byte[]]$Bytes, [bool]$Duplicate) {
 try {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $testExe = Join-Path $root 'MfgLauncherTests.exe'
-    & $csc -nologo -target:exe -platform:x64 -main:Foxhound.MfgLauncherTests "-out:$testExe" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs') (Join-Path $repo 'tests\mfg-launcher.cs')
+    & $csc -nologo -target:exe -platform:x64 -main:NightFox.MfgLauncherTests "-out:$testExe" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs') (Join-Path $repo 'tests\mfg-launcher.cs')
     if ($LASTEXITCODE -ne 0) { throw 'C# launcher tests failed to compile' }
     & $testExe
     if ($LASTEXITCODE -ne 0) { throw 'C# launcher tests failed' }
 
     $ast = Parse-Script (Join-Path $repo 'scripts\get-mfg-unlocker.ps1')
-    $null = Parse-Script (Join-Path $repo 'scripts\play-foxhound.ps1')
+    $null = Parse-Script (Join-Path $repo 'scripts\play-nightfox.ps1')
     # Evaluate only the two function definitions, never the download script body.
     $functions = $ast.FindAll({
         param($node)

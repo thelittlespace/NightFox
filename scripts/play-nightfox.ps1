@@ -1,23 +1,23 @@
-﻿# Starts your own copy of the title on foxhound with the settings tested on an RTX 4070 SUPER (Series X profile,
+﻿# Starts your own copy of the title on NightFox with the settings tested on an RTX 4070 SUPER (Series X profile,
 # 2560x1440 output, DLSS Quality when NVIDIA Streamline is set up).
 #
-#   .\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy'
-#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss off            the title's own upscaling, no DLSS
-#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -FrameGen
-#   .\scripts\play-foxhound.ps1 -Exe ... -Dlss balanced -MfgUnlocker -FrameGenFrames 6
-#   .\scripts\play-foxhound.ps1 -Exe ... -SeriesS             Series S profile (1280x720 inside, faster, softer)
-#   .\scripts\play-foxhound.ps1 -Exe ... -Build diag          diagnostics build (slower; captures, timelines)
-#   .\scripts\play-foxhound.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
-#   .\scripts\play-foxhound.ps1 -Exe ... -PrepareOnly         translate shaders and compile pipelines, do not start
-#   .\scripts\play-foxhound.ps1 -Exe ... -NoPrepare           start at once (the run compiles what is missing: stutter)
+#   .\scripts\play-nightfox.ps1 -Exe 'D:\Games\MyCopy'
+#   .\scripts\play-nightfox.ps1 -Exe ... -Dlss off            the title's own upscaling, no DLSS
+#   .\scripts\play-nightfox.ps1 -Exe ... -Dlss balanced -FrameGen
+#   .\scripts\play-nightfox.ps1 -Exe ... -Dlss balanced -MfgUnlocker -FrameGenFrames 6
+#   .\scripts\play-nightfox.ps1 -Exe ... -SeriesS             Series S profile (1280x720 inside, faster, softer)
+#   .\scripts\play-nightfox.ps1 -Exe ... -Build diag          diagnostics build (slower; captures, timelines)
+#   .\scripts\play-nightfox.ps1 -Exe ... -More @{VICTORY_AMBIENT_SPECULAR='0'}   add or override switches
+#   .\scripts\play-nightfox.ps1 -Exe ... -PrepareOnly         translate shaders and compile pipelines, do not start
+#   .\scripts\play-nightfox.ps1 -Exe ... -NoPrepare           start at once (the run compiles what is missing: stutter)
 #
-# Before the title starts, the launcher translates the title's shaders (a few minutes, once per build of foxhound
+# Before the title starts, the launcher translates the title's shaders (a few minutes, once per build of NightFox
 # and per set of switches) and compiles every pipeline earlier runs asked for (minutes after a new build or driver,
 # seconds otherwise). Both use the very switches of the run: translations made with other switches are not found
 # by the run, which then translates and compiles while you play.
 #
 # Build first (README). Run from a normal window, not as administrator. Each run writes a log to
-# %LOCALAPPDATA%\victory\logs. Every VICTORY_... switch is described in a comment where the code reads it.
+# %LOCALAPPDATA%\NightFox\logs. Every VICTORY_... switch is described in a comment where the code reads it.
 param(
     [Parameter(Mandatory)][string]$Exe,
     [ValidateSet('diag', 'release')][string]$Build = 'release',
@@ -77,7 +77,7 @@ $settings = @{
     VICTORY_EARLY_DEPTH = '1'
     # Left out: the decal heap's defragmentation (5.6 ms of GPU a frame) and the heat-haze pass (smeared blocks)
     VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
-    # Pipelines the title makes are written down, so `victory warm` can make them ahead
+    # Pipelines the title makes are written down, so `nightfox-engine warm` can make them ahead
     VICTORY_PIPELINE_BOOK = '1'
 }
 if (-not $SeriesS) {
@@ -86,7 +86,7 @@ if (-not $SeriesS) {
     elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
 }
 if ($Dlss -ne 'off') {
-    $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { 'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64' }
+    $sl = if ($env:NIGHTFOX_STREAMLINE_DIR) { $env:NIGHTFOX_STREAMLINE_DIR } elseif ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { 'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64' }
     if (Test-Path (Join-Path $sl 'sl.interposer.dll')) {
         $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
         if ($FrameGen -or $MfgUnlocker) {
@@ -100,10 +100,14 @@ if ($Dlss -ne 'off') {
     }
 }
 if ($Fps -gt 0) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $Fps) }
-foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+foreach ($k in $More.Keys) {
+    $name = [string]$k
+    if ($name.StartsWith('NIGHTFOX_', [StringComparison]::OrdinalIgnoreCase)) { $name = 'VICTORY_' + $name.Substring(9) }
+    $settings[$name] = $More[$k]
+}
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 
-$victory = Join-Path $repo "target\$Build\victory.exe"
+$victory = Join-Path $repo "target\$Build\nightfox-engine.exe"
 if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (README)."; return }
 if (-not (Test-Path -LiteralPath $Exe)) { Write-Host "No $Exe."; return }
 # A folder in place of the executable: the one .exe in it (of several, the one whose name begins with 'game').
@@ -113,12 +117,14 @@ if (Test-Path -LiteralPath $Exe -PathType Container) {
     if ($found.Count -ne 1) { Write-Host "$Exe is a folder without one clear executable: give the title's .exe."; return }
     $Exe = $found[0].FullName
 }
-# Switches left over in this window are cleared; path settings stay (victory.toml gives them otherwise).
+# Switches left over in this window are cleared; path settings stay (nightfox.toml gives them otherwise).
 $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR', 'VICTORY_STREAMLINE_DIR'
+$nightfoxPaths = @($paths | ForEach-Object { $_ -replace '^VICTORY_', 'NIGHTFOX_' })
+Get-ChildItem Env:NIGHTFOX_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $nightfoxPaths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 
-$logs = Join-Path $env:LOCALAPPDATA 'victory\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
+$logs = Join-Path $env:LOCALAPPDATA 'NightFox\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
 if (-not $NoPrepare) {
     # The tools cannot ask the card as a run does: NVIDIA and Intel cards run waves of 32 lanes, AMD cards the
     # console's 64 (no setting). With several cards the run uses the fast one, which an NVIDIA card is taken to be.
@@ -130,21 +136,21 @@ if (-not $NoPrepare) {
         # already is found again, so a needless pass costs half a minute).
         $exeInfo = Get-Item $victory
         $stamp = "$($exeInfo.Length) $($exeInfo.LastWriteTimeUtc.Ticks) $env:VICTORY_HOST_WAVE " + (($settings.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ')
-        $stampFile = Join-Path $env:LOCALAPPDATA "victory\prepared-$Build.txt"
+        $stampFile = Join-Path $env:LOCALAPPDATA "NightFox\prepared-$Build.txt"
         if ((Get-Content $stampFile -Raw -ErrorAction SilentlyContinue) -ne $stamp) {
             Write-Host 'Translating the title''s shaders (once per build: a few minutes, up to 15 on a first install; it uses the processor, not the card)...'
-            & $victory shaders (Split-Path -Parent $Exe) 2>&1 | ForEach-Object { $l = "$_"; if ($l -match '^\d+ shaders in the cache') { Write-Host "  $l" } elseif ($l -notmatch '^\d{4}-\d\d-\d\dT') { $l } } | Select-Object -Last 3
+            & $nightfox-engine shaders (Split-Path -Parent $Exe) 2>&1 | ForEach-Object { $l = "$_"; if ($l -match '^\d+ shaders in the cache') { Write-Host "  $l" } elseif ($l -notmatch '^\d{4}-\d\d-\d\dT') { $l } } | Select-Object -Last 3
             if ($LASTEXITCODE -eq 0) { [IO.File]::WriteAllText($stampFile, $stamp) }
         }
         Write-Host 'Compiling the pipelines earlier runs asked for (seconds, or minutes after a new build or driver)...'
-        & $victory warm 2>&1 | ForEach-Object { $l = "$_"; if ($l -match '^\d+ of \d+') { Write-Host "  $l" } elseif ($l -notmatch '^\d{4}-\d\d-\d\dT') { $l } } | Select-Object -Last 2
+        & $nightfox-engine warm 2>&1 | ForEach-Object { $l = "$_"; if ($l -match '^\d+ of \d+') { Write-Host "  $l" } elseif ($l -notmatch '^\d{4}-\d\d-\d\dT') { $l } } | Select-Object -Last 2
     } finally { Pop-Location; Remove-Item Env:VICTORY_HOST_WAVE -ErrorAction SilentlyContinue }
 }
 if ($PrepareOnly) { return }
-$log = Join-Path $logs ('foxhound-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
+$log = Join-Path $logs ('nightfox-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
 $writer = [IO.StreamWriter]::new($log, $false, [Text.UTF8Encoding]::new($false)); $writer.AutoFlush = $true
 $writer.WriteLine("# console=$console build=$Build switches: " + (($settings.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
 Write-Host "Log: $log"
-Push-Location $repo   # victory.toml is read from here
-try { & $victory run $Exe --console $console --execute 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line } }
+Push-Location $repo   # nightfox.toml is read from here
+try { & $nightfox-engine run $Exe --console $console --execute 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line } }
 finally { Pop-Location; $writer.Dispose() }

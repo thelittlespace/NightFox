@@ -24,15 +24,21 @@ if ($Safe) {
     $settings.VICTORY_THIN = '1'; $settings.VICTORY_JOIN_PARTS = '8'; $settings.VICTORY_UPLOAD_AHEAD = '1'
 }
 if ($RayTracing) { $settings.VICTORY_BVH_BUILDER = '1' }
-foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
+foreach ($k in $More.Keys) {
+    $name = [string]$k
+    if ($name.StartsWith('NIGHTFOX_', [StringComparison]::OrdinalIgnoreCase)) { $name = 'VICTORY_' + $name.Substring(9) }
+    $settings[$name] = $More[$k]
+}
 
-$victory = Join-Path $PSScriptRoot "..\target\$Build\victory.exe"
+$victory = Join-Path $PSScriptRoot "..\target\$Build\nightfox-engine.exe"
 if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (README.md)."; return }
 if (-not (Test-Path $Exe)) { Write-Host "No $Exe."; return }
 # (Other settings left over in this window go; where your files are stays.)
 $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR'
+$nightfoxPaths = @($paths | ForEach-Object { $_ -replace '^VICTORY_', 'NIGHTFOX_' })
+Get-ChildItem Env:NIGHTFOX_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $nightfoxPaths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 Get-ChildItem Env:VICTORY_* | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 $Exe = (Resolve-Path $Exe).Path
-Push-Location (Join-Path $PSScriptRoot '..')   # victory.toml is looked for here
-try { & $victory run $Exe --execute } finally { Pop-Location }
+Push-Location (Join-Path $PSScriptRoot '..')   # nightfox.toml is looked for here
+try { & $nightfox-engine run $Exe --execute } finally { Pop-Location }

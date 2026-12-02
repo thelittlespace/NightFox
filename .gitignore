@@ -12,6 +12,7 @@
 /tests/fixtures/*/target/
 
 # Local configuration (contains paths to YOUR files)
+/nightfox.toml
 /victory.toml
 
 # Places people tend to drop data into. Keep data outside the repo instead.

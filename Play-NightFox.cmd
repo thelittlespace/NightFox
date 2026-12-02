@@ -1,22 +1,23 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 if not "%~1"=="" if /i not "%~1"=="pareto-residency" (
-  echo Usage: Play-VIctory.cmd pareto-residency 1>&2
+  echo Usage: Play-NightFox.cmd pareto-residency 1>&2
   exit /b 2
 )
+if defined NIGHTFOX_GAME_DIR set "VICTORY_GAME_DIR=%NIGHTFOX_GAME_DIR%"
 if not defined VICTORY_GAME_DIR set "VICTORY_GAME_DIR=%~dp0..\game"
 if not exist "%VICTORY_GAME_DIR%\" (
   echo Set VICTORY_GAME_DIR to the folder of your own copy of the title. 1>&2
   exit /b 2
 )
-set "runner=%~dp0victory-3d-rtx-pareto-residency.exe"
-if not exist "%runner%" set "runner=%~dp0target\release\victory.exe"
+set "runner=%~dp0nightfox-engine.exe"
+if not exist "%runner%" set "runner=%~dp0target\release\nightfox-engine.exe"
 if not exist "%runner%" (
-  echo Extract the Windows release or run cargo build --release --locked -p victory. 1>&2
+  echo Extract the Windows release or run cargo build --release --locked -p nightfox-engine. 1>&2
   exit /b 2
 )
 if not defined VICTORY_AMBIENT_AIR set "VICTORY_AMBIENT_AIR=1.5"
-if not defined VICTORY_CACHE_DIR set "VICTORY_CACHE_DIR=%LOCALAPPDATA%\VIctory\cache-pareto"
+if not defined VICTORY_CACHE_DIR set "VICTORY_CACHE_DIR=%LOCALAPPDATA%\NightFox\cache-pareto"
 if not defined VICTORY_TEXTURE_NO_WAIT set "VICTORY_TEXTURE_NO_WAIT=1"
 if not defined VICTORY_RELAY set "VICTORY_RELAY=2"
 if not defined VICTORY_WIDE_BACK set "VICTORY_WIDE_BACK=1"

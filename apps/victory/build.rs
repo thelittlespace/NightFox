@@ -1,4 +1,4 @@
-// victory.exe exports `D3D12SDKVersion` and `D3D12SDKPath` (src/agility.rs):
+// nightfox-engine.exe exports `D3D12SDKVersion` and `D3D12SDKPath` (src/agility.rs):
 // Direct3D 12 reads them from the process's executable to load Microsoft's
 // newer runtime from `D3D12\` beside it (Windows 10). An executable exports
 // nothing by itself, so the linker is told to. `d3d12.dll` is delay-loaded:

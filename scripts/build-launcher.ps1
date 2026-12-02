@@ -1,9 +1,9 @@
-# Builds the launcher (launcher\Launcher.cs) into target\launcher\Foxhound.exe with the C# compiler of the
+# Builds the launcher (launcher\Launcher.cs) into target\launcher\NightFox.exe with the C# compiler of the
 # .NET Framework that Windows 10 and 11 have; nothing to install.
 #   .\scripts\build-launcher.ps1
-#   .\scripts\build-launcher.ps1 -Package     also builds victory.exe (profile dist: one optimized unit, x86-64-v3; without this PC's paths in it)
+#   .\scripts\build-launcher.ps1 -Package     also builds nightfox-engine.exe (profile dist: one optimized unit, x86-64-v3; without this PC's paths in it)
 #                                             and puts both, a README.txt and the licence into
-#                                             target\foxhound-windows-x64 and its .zip
+#                                             target\nightfox-windows-x64 and its .zip
 param([switch]$Package)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -11,8 +11,12 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "No $csc (the .NET Framework 4 compiler)." }
 $out = Join-Path $repo 'target\launcher'
 New-Item -ItemType Directory -Force $out | Out-Null
-$exe = Join-Path $out 'Foxhound.exe'
-& $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$exe" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs')
+$exe = Join-Path $out 'NightFox.exe'
+$brand = Join-Path $repo 'branding'
+$icon = Join-Path $brand 'favicon.ico'
+$logo = Join-Path $brand 'icon.png'
+$wordmark = Join-Path $brand 'nightfox.png'
+& $csc -nologo -target:winexe -platform:x64 -optimize+ "-out:$exe" "-win32icon:$icon" "-resource:$logo,NightFox.Icon" "-resource:$wordmark,NightFox.Logo" -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll (Join-Path $repo 'launcher\Launcher.cs')
 if ($LASTEXITCODE -ne 0) { throw 'the launcher did not compile' }
 "built $exe"
 if ($Package) {
@@ -22,22 +26,32 @@ if ($Package) {
     Push-Location $repo
     # (cargo writes its progress to the error stream: that must not end this script)
     $ErrorActionPreference = 'Continue'
-    try { & cargo build --profile dist --locked -p victory --target-dir (Join-Path $repo 'target\dist'); $built = $LASTEXITCODE }
+    try { & cargo build --profile dist --locked -p nightfox-engine --target-dir (Join-Path $repo 'target\dist'); $built = $LASTEXITCODE }
     finally { Pop-Location; Remove-Item Env:RUSTFLAGS; $ErrorActionPreference = 'Stop' }
     if ($built -ne 0) { throw 'the layer did not build' }
-    $victory = Join-Path $repo 'target\dist\dist\victory.exe'
-    $dir = Join-Path $repo 'target\foxhound-windows-x64'
+    $victory = Join-Path $repo 'target\dist\dist\nightfox-engine.exe'
+    $dir = Join-Path $repo 'target\nightfox-windows-x64'
     Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item $exe, $victory $dir
     Copy-Item (Join-Path $repo 'launcher\README.txt') $dir
     Copy-Item (Join-Path $repo 'LICENSE') $dir
     Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $dir
-    # Windows-10-Patch: the Agility SDK runtime beside victory.exe (see apps\victory\src\agility.rs)
+    Copy-Item -Recurse $brand (Join-Path $dir 'branding')
+    # Windows-10-Patch: the Agility SDK runtime beside nightfox-engine.exe (see apps\victory\src\agility.rs)
     $agility = Join-Path $repo 'agility\D3D12'
     if (Test-Path $agility) { Copy-Item -Recurse $agility $dir }
     $zip = "$dir.zip"
     Remove-Item $zip -ErrorAction SilentlyContinue
     Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip
-    Get-ChildItem $dir, $zip | ForEach-Object { '{0,12:N0}  {1}  {2}' -f $_.Length, (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name }
+    # Avoid the unavailable Get-FileHash cmdlet on some Windows installations.
+    Get-ChildItem $dir, $zip | Where-Object { -not $_.PSIsContainer } | ForEach-Object {
+        $stream = [IO.File]::OpenRead($_.FullName)
+        try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $sha.Dispose() }
+        } finally { $stream.Dispose() }
+        '{0,12:N0}  {1}  {2}' -f $_.Length, $hash, $_.Name
+    }
 }
