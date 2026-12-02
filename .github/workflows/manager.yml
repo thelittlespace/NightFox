@@ -40,6 +40,14 @@ jobs:
         run: npm test
       - name: Run real browser UI smoke tests with mocked IPC
         run: node --experimental-strip-types tests/browser-smoke.ts
+      - name: Resolve matching Tauri Rust dependencies
+        run: cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform x86_64-pc-windows-msvc | Out-Null
+      - name: Offline packaging and installer regression tests
+        shell: powershell
+        run: |
+          ..\..\scripts\test-package-transaction.ps1
+          ..\..\scripts\test-launcher-output.ps1
+          ..\..\scripts\test-mfg-installer.ps1
       - name: Build full NightFox package with the standard script
         shell: powershell
         run: ..\..\scripts\build-launcher.ps1 -Package
@@ -62,13 +70,14 @@ jobs:
           ..\..\scripts\build-launcher.ps1 -UpdateLauncher
           if ((Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash -ne $beforeEngine) { throw "Engine changed in launcher-only update" }
           if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $beforeZip) { throw "ZIP changed in launcher-only update" }
-      - name: Packaging and update regression tests
-        shell: powershell
-        run: |
-          ..\..\scripts\test-package-transaction.ps1
-          ..\..\scripts\test-launcher-output.ps1
-          ..\..\scripts\test-mfg-installer.ps1
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: NightFox-Manager-Cargo-lock
+          path: launcher/manager/src-tauri/Cargo.lock
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: NightFox-Manager-preview

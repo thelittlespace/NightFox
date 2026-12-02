@@ -12,9 +12,11 @@ if (-not $Engine) {
 $Engine = (Resolve-Path $Engine).Path
 Push-Location $manager
 try {
-    npm ci
+    & npm.cmd ci
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
-    npm run release
+    & cargo.exe metadata --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform x86_64-pc-windows-msvc | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve matching Tauri Rust dependencies.' }
+    & npm.cmd run release
     if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
 } finally { Pop-Location }
 $out = Join-Path $root 'target\nightfox-manager'

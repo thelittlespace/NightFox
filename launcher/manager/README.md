@@ -20,7 +20,7 @@ For design/launcher updates only (requires an existing package):
 .\target\nightfox-windows-x64\NightFox.exe
 ```
 
-- The package contains NightFox.exe and nightfox-engine.exe (the existing Victory engine compiled without source changes), documentation and licenses. The archive is target/nightfox-windows-x64.zip. Prior package/ZIP files are backed up rather than deleted.
+- The package contains NightFox.exe and nightfox-engine.exe (the Victory-derived compatibility engine with the restored MFG integration), documentation and licenses. The archive is target/nightfox-windows-x64.zip. Prior package/ZIP files are backed up rather than deleted.
 - -UpdateLauncher only replaces NightFox.exe; it keeps the installed engine, SDKs, other files and ZIP unchanged. Close the launcher before updating. Both nightfox-engine.exe and victory.exe are recognized, but an older engine must still support the current manager commands.
 - Without switches, build only target/launcher/NightFox.exe and reuse a nearby existing engine if found. Use -Package if there is no engine.
 - -NativeOnly (alias -Legacy) explicitly selects the older C# recovery build and its original Foxhound output locations. The separate build-manager.ps1 remains available for development.
@@ -34,7 +34,7 @@ The old C# launcher and its original packaging script remain intact as scripts/b
 
 ## Verification
 
-This remains a source migration preview until Windows CI and real-engine testing pass. Configuration replacement is atomic; unreadable settings are not silently replaced. The UI displays the backend's single process snapshot and retains unsaved form edits. Run npm test in launcher/manager for UI logic and motion regression tests. Run the separate Windows manager CI, test the real engine with your own game files, and verify shader prep, cancellation, F1/F2, settings persistence, save profiles, and graphics combinations before replacing the legacy launcher. Cargo.lock for the standalone manager has not yet been generated; commit the resolved lockfile after a successful Windows build.
+This remains a source migration preview until Windows CI and real-engine testing pass. Configuration replacement is atomic; unreadable settings are not silently replaced. The UI displays the backend's single process snapshot and retains unsaved form edits. Run npm test in launcher/manager for UI logic and motion regression tests. Run the separate Windows manager CI, test the real engine with your own game files, and verify shader prep, cancellation, F1/F2, settings persistence, save profiles, and graphics combinations before replacing the legacy launcher. Rust Tauri, Dialog and Opener dependencies are constrained to the JavaScript lockfile's major/minor series. Both build scripts resolve the standalone Cargo.lock before Tauri's compatibility check; the CI exports that lockfile for reproducibility. A fully pinned standalone lockfile still needs to be committed after validation.
 
 ## Graphics / MFG
 

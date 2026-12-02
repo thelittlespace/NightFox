@@ -46,6 +46,10 @@ try {
     $ErrorActionPreference = 'Continue'
     & npm.cmd ci
     if ($LASTEXITCODE -ne 0) { throw 'NightFox frontend dependency installation failed.' }
+    # Tauri CLI reads the standalone Cargo.lock before Cargo compiles. Resolve
+    # the manifest first to repair locks produced by older unpinned manifests.
+    & cargo.exe metadata --format-version 1 --manifest-path src-tauri/Cargo.toml --filter-platform x86_64-pc-windows-msvc | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve matching Tauri Rust dependencies.' }
     & npm.cmd run release
     if ($LASTEXITCODE -ne 0) { throw 'NightFox launcher build failed.' }
 } finally {
