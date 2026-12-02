@@ -301,3 +301,36 @@ Before it, once: `victory upscaler-check --present` (below, line 1).
 
 Credits: the FidelityFX description layouts and the image patch of the
 FidelityFX path are DexNom's (DexNom/VIctory, GPL-3.0-or-later).
+
+
+## Optional MFG Unlocker for RTX 20/30
+
+The [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) integration is adapted from [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA). It is a third-party mod, not official NVIDIA support. It is off by default; stability and a particular multiplier are not guaranteed.
+
+1. Install NVIDIA Streamline as above; enable hardware-accelerated GPU scheduling (HAGS) and restart Windows if needed.
+2. In Foxhound or the F1 settings menu, choose DLSS Balanced, **MFG Unlocker: On**, and Frame Generation 2x. Press Play or restart the game. In the mod's own Backspace menu choose **MFG mode: Follow game**; a saved fixed multiplier overrides the game's selection.
+3. The pinned v1.7.2 release is downloaded from the author's GitHub. Both ZIP and DLL SHA-256 are checked. The DLL is kept in `%LOCALAPPDATA%\foxhound\mfg-unlocker\v1.7.2`, not beside the title or in the Windows directory. No driver files are replaced.
+4. Only with DLSS Frame Generation selected is the verified DLL loaded before Streamline and the graphics device. Reflex, feature functions, device queue and maximum generated-frame checks still apply. Try 3x through 6x only after 2x is stable; 6x requests five generated frames per rendered one. The reported maximum may be lower. The game log records both the requested and the applied multiplier.
+5. Check the game log for `MFG Unlocker: loaded` and the DLSS Frame Generation ready/present messages. DLL loading is not proof of working FG. If download fails, see `get-mfg.log` under launcher Logs. FSR 3 and plain DLSS runs do not download or load the optional mod. If unstable, turn the mod off and restart. FSR 3 and native DLSS without FG remain independent choices. Do not install a second copy as a proxy DLL or in the generic mods folder.
+
+Manual install and test (PowerShell, after building victory):
+
+```powershell
+.\target\release\victory.exe get-mfg
+$env:VICTORY_MFG_UNLOCKER = '1'
+$env:VICTORY_DLSS = '1'
+$env:VICTORY_FRAMEGEN = '1'
+$env:VICTORY_FRAMEGEN_FRAMES = '2'
+$env:VICTORY_STREAMLINE_DIR = 'C:\path\to\streamline\bin\x64'
+.\target\release\victory.exe upscaler-check --require-mfg --output 1920x1080
+```
+
+`--require-mfg` implies `--device --present`. It exits nonzero if the mod does not load, DLSS-G is not ready, the requested multiplier is not accepted, fewer than 30 samples report the requested number of presented frames with status 0, the device is removed, or Streamline shutdown fails. Repeat with `VICTORY_FRAMEGEN_FRAMES=3`, `4`, `5`, and `6` on actual hardware. A passing smoke test is not a guarantee of stable frame pacing or artifact-free gameplay.
+
+Or use the script launcher:
+
+```powershell
+.\scripts\play-foxhound.ps1 -Exe 'D:\Games\MyCopy' -SeriesS -Dlss balanced -MfgUnlocker -FrameGenFrames 6
+```
+
+Turn off the setting or remove the environment variable to disable loading. The cached DLL may be deleted after quitting the game. This integration has not been tested with a physical RTX 2070.

@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -21,6 +23,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      # Exercise the actual C# launcher mapping and PowerShell installer offline,
+      # without downloading or executing any third-party DLL.
+      - name: MFG launcher and installer regression tests
+        shell: powershell
+        run: .\scripts\test-mfg.ps1
       # The version and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

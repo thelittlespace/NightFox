@@ -1,0 +1,105 @@
+// Offline regression tests for the real launcher settings. Compiled into a
+// separate console executable; no game, GPU, launcher window or mod is needed.
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace Foxhound
+{
+    static class MfgLauncherTests
+    {
+        static void Assert(bool value, string message)
+        {
+            if (!value) throw new Exception(message);
+        }
+
+        static Dictionary<string, string> Env()
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        static Opt Find(Card card, string key)
+        {
+            foreach (Opt opt in Settings.Options(card)) if (opt.Key == key) return opt;
+            throw new Exception("Missing option " + key);
+        }
+
+        static void CheckOptions(Card card, bool all)
+        {
+            Opt fg = Find(card, "framegen");
+            Assert(fg.Values.Length == fg.Names.Length, "Framegen menu indices do not match");
+            Assert((Array.IndexOf(fg.Values, "5") >= 0) == all, "5x menu availability wrong");
+            Assert((Array.IndexOf(fg.Values, "6") >= 0) == all, "6x menu availability wrong");
+            Opt mod = Find(card, "mfg_unlocker");
+            Assert(mod.Otherwise == "0" && !mod.Live, "Mod must default off and require restart");
+        }
+
+        static void CheckMapping(Card card, bool mfg, string choice, string expected)
+        {
+            Dictionary<string, string> env = Env();
+            Settings.SetDlssFg(env, card, choice, mfg);
+            if (expected == null)
+                Assert(!env.ContainsKey("VICTORY_FRAMEGEN") && !env.ContainsKey("VICTORY_FRAMEGEN_FRAMES"), "Unexpected FG on " + card.Name + "/" + choice);
+            else
+                Assert(env["VICTORY_FRAMEGEN"] == "1" && env["VICTORY_FRAMEGEN_FRAMES"] == expected, "Wrong multiplier on " + card.Name + "/" + choice);
+        }
+
+        static int Main()
+        {
+            Card turing = new Card { Name = "NVIDIA GeForce RTX 2070", Gb = 8 };
+            Card ampere = new Card { Name = "NVIDIA GeForce RTX 3060 Laptop GPU", Gb = 6 };
+            Card ada = new Card { Name = "NVIDIA GeForce RTX 4070 SUPER", Gb = 12 };
+            Card blackwell = new Card { Name = "NVIDIA GeForce RTX 5070", Gb = 12 };
+            Card amd = new Card { Name = "AMD Radeon RX 7900", Gb = 20 };
+            Card workstation = new Card { Name = "NVIDIA RTX 2000 Ada Generation", Gb = 16 };
+            Assert(turing.LegacyRtx && ampere.LegacyRtx && !ada.LegacyRtx && !blackwell.LegacyRtx && !amd.LegacyRtx && !workstation.LegacyRtx, "Incorrect legacy RTX identification");
+            CheckOptions(turing, true);
+            CheckOptions(ampere, true);
+            CheckOptions(ada, false);
+            CheckOptions(blackwell, true);
+            CheckOptions(amd, false);
+            for (int n = 2; n <= 6; n++)
+            {
+                string choice = n == 2 ? "1" : n.ToString();
+                CheckMapping(turing, true, choice, n.ToString());
+                CheckMapping(ampere, true, choice, n.ToString());
+                CheckMapping(turing, false, choice, null);
+                CheckMapping(ada, false, choice, n == 2 ? "2" : null);
+                CheckMapping(blackwell, false, choice, n.ToString());
+                CheckMapping(amd, true, choice, null);
+            }
+            foreach (string choice in new string[] { "0", "fsr", "lossless", "7", "" })
+                CheckMapping(turing, true, choice, null);
+
+            // Exercise every combination of opt-in, DLSS, DLSS-G, FSR and submission ordering.
+            string[] switches = { "VICTORY_MFG_UNLOCKER", "VICTORY_DLSS", "VICTORY_FRAMEGEN", "VICTORY_FSR_FRAMEGEN", "VICTORY_THIN" };
+            for (int mask = 0; mask < 32; mask++)
+            {
+                Dictionary<string, string> env = Env();
+                for (int bit = 0; bit < switches.Length; bit++)
+                    if ((mask & (1 << bit)) != 0) env[switches[bit]] = "1";
+                Assert(Settings.NeedsMfg(env) == (mask == 23), "Incorrect installer gate for mask " + mask);
+            }
+            Dictionary<string, string> asyncEnv = Env();
+            foreach (string key in new string[] { "VICTORY_MFG_UNLOCKER", "VICTORY_DLSS", "VICTORY_FRAMEGEN", "VICTORY_ASYNC_SUBMIT" }) asyncEnv[key] = "1";
+            Assert(Settings.NeedsMfg(asyncEnv), "Async submission must allow MFG");
+            Assert(Settings.MissingMfgPlugin(asyncEnv) != null, "Missing SDK not detected");
+            string dir = Path.Combine(Path.GetTempPath(), "mfg test [" + Guid.NewGuid().ToString("N") + "]");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                asyncEnv["VICTORY_STREAMLINE_DIR"] = dir;
+                string[] files = { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" };
+                foreach (string file in files)
+                {
+                    Assert(Settings.MissingMfgPlugin(asyncEnv) == file, "Wrong missing-plugin report for " + file);
+                    File.WriteAllText(Path.Combine(dir, file), "not a real DLL");
+                }
+                Assert(Settings.MissingMfgPlugin(asyncEnv) == null, "Complete fixture not detected");
+            }
+            finally { Directory.Delete(dir, true); }
+            Console.WriteLine("MFG launcher settings tests passed.");
+            return 0;
+        }
+    }
+}
