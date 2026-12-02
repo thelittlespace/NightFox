@@ -31,3 +31,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE
 ```
+
+## Leila launcher
+
+NightFox Manager adapts the GPL-3.0-or-later code of [Leila](https://github.com/tshadofr/Leila/tree/9f22c1ab143fc49abb7dbb12741015423403ca4c), by tshadofr, specifically the particle backdrop, button ripple, glow card and hardware detection. Modified for NightFox. Source is available in this repository under GPL-3.0-or-later. No Leila logos, game files or proprietary artwork are included.

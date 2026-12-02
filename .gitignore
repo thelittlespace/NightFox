@@ -78,3 +78,10 @@ Thumbs.db
 .DS_Store
 # The D3D12 Agility SDK runtime scripts\get-d3d12.ps1 fetches (Microsoft's, not part of this repository)
 /agility/
+
+# NightFox Manager generated files
+/launcher/manager/node_modules/
+/launcher/manager/dist/
+/launcher/manager/src-tauri/target/
+/launcher/manager/src-tauri/gen/
+/launcher/manager/src-tauri/icons/
