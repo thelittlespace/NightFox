@@ -1,6 +1,6 @@
 # NightFox Manager (migration preview)
 
-Native Tauri 2 / Rust backend and React 19 / TypeScript frontend. Motion and interaction patterns adapted from Leila (see THIRD_PARTY_NOTICES.md). Colors derive from the original C# launcher's Theme. The fox mark is newly drawn, not an official game asset.
+Native Tauri 2 / Rust backend and React 19 / TypeScript frontend. Motion and interaction patterns adapted from Leila (see THIRD_PARTY_NOTICES.md). The visual design restores the original NightFox VIP launcher identity: Nebula Vice Glass, original fox-and-crescent branding, navy/violet/magenta/cyan colors and a full labeled sidebar. Leila motion is retained and tuned to the quieter Nebula visual contract. Nightly-inspired colors do not imply Mozilla affiliation. See DESIGN.md.
 
 ## Build on Windows x64
 

@@ -35,3 +35,7 @@ SOFTWARE
 ## Leila launcher
 
 NightFox Manager adapts the GPL-3.0-or-later code of [Leila](https://github.com/tshadofr/Leila/tree/9f22c1ab143fc49abb7dbb12741015423403ca4c), by tshadofr, specifically the particle backdrop, button ripple, glow card and hardware detection. Modified for NightFox. Source is available in this repository under GPL-3.0-or-later. No Leila logos, game files or proprietary artwork are included.
+
+## NightFox / VIP Nebula visual lineage
+
+The original NightFox branding and Nebula/Vice design are restored from the existing NightFox VIP launcher branch (`785c821601397c8010642988d0f0c0831c578fe3`), which documents the owner's authorization in `launcher/VIP-ORIGIN.md`. NightFox remains independent; no Mozilla branding or game artwork is included.

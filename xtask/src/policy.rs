@@ -29,7 +29,12 @@ const ALLOWED_NAMES: &[&str] = &[
 ];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
-const EXCEPTIONS: &[(&str, &str)] = &[(
+const EXCEPTIONS: &[(&str, &str)] = &[
+    ("branding/icon.png", "original NightFox launcher icon from the existing VIP branch; no game data"),
+    ("branding/startup.png", "original 160-pixel NightFox mark from the existing VIP branch; no game data"),
+    ("branding/nightfox.png", "original NightFox logo from the existing VIP branch; no game data"),
+    ("branding/favicon.ico", "original NightFox Windows icon from the existing VIP branch; no game data"),
+    (
     "crates/victory-formats/src/bcpack-tables.bin",
     "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
 )];
