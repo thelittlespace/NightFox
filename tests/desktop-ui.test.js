@@ -93,7 +93,15 @@ test('native startup hides legacy controls and waits for a painted desktop',()=>
  assert.ok(launcher.includes('shell.Visible = nativeOnly || playAtOnce'));
  assert.ok(launcher.includes('PrepareStartupSurface();'));
  assert.ok(host.includes('class StartupSurface'));
- assert.ok(host.includes('g.RotateTransform'));
+ const motion=read('launcher/LogoMotion.cs'),css=read('launcher/ui/nightfox.css'),build=read('scripts/build-launcher.ps1');
+ assert.ok(host.includes('animatedLogo.Frame(clock.Elapsed.TotalSeconds, true)'));
+ assert.ok(!host.includes('g.RotateTransform'));
+ assert.ok(!css.includes('nightfox-turn'));
+ assert.ok(motion.includes('p.tip')&&motion.includes('p.tail')&&motion.includes('blink'));
+ assert.ok(motion.includes('starA')&&motion.includes('starB'));
+ assert.ok(motion.includes('u < .08f || u > .92f'));
+ assert.ok(motion.includes('if (!animate)'));
+ assert.ok(build.includes('LogoMotion.cs'));
  assert.ok(launcher.includes('SystemParametersInfo(0x1042'));
  assert.ok(host.includes('!modernPainted'));
  assert.ok(host.includes('startup.Visible = false;'));

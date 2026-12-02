@@ -34,6 +34,9 @@ jobs:
       - name: Scoped storage cleaner regression tests
         shell: powershell
         run: .\scripts\test-storage-cleaner.ps1
+      - name: Animated logo pixel regressions
+        shell: powershell
+        run: .\scripts\test-logo-motion.ps1
       - name: Launcher layout and DPI smoke tests
         shell: powershell
         run: .\scripts\test-launcher-layout.ps1

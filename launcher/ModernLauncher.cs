@@ -28,6 +28,7 @@ namespace NightFox
         readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer();
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Image logo;
+        readonly LogoMotion animatedLogo;
         readonly Label title, description;
         readonly Button retry, recovery;
         readonly bool motion;
@@ -43,6 +44,11 @@ namespace NightFox
             using (PictureBox mark = Theme.Mark(160))
                 if (mark.Image != null) logo = new Bitmap(mark.Image);
             motion = MotionPreference.Enabled;
+            if (motion && logo != null)
+            {
+                try { animatedLogo = new LogoMotion(logo); }
+                catch (Exception) { animatedLogo = null; } // Safe static fallback.
+            }
             title = Theme.Label("NightFox", Scaling.Font("Segoe UI Semibold", 27f), Theme.Text);
             description = Theme.Label("Launcher wird initialisiert ...", Theme.Body, Theme.Dim);
             title.AutoSize = description.AutoSize = false;
@@ -61,9 +67,10 @@ namespace NightFox
 
         public void SetStage(string text)
         {
+            if (failure) clock.Restart();
             failure = false; title.Text = "NightFox";
             description.Text = text; retry.Visible = recovery.Visible = false;
-            clock.Restart(); Arrange(); Animate(); Invalidate();
+            Arrange(); Animate(); Invalidate();
         }
 
         public void ShowFailure(string text)
@@ -77,7 +84,7 @@ namespace NightFox
         void Animate()
         {
             if (released) return;
-            if (Visible && motion && !failure) animation.Start(); else animation.Stop();
+            if (Visible && motion && animatedLogo != null && !failure) animation.Start(); else animation.Stop();
         }
 
         int LogoSize { get { return Math.Max(32, Math.Min(LayoutUnits.Px(150), Math.Min(ClientSize.Width / 4, ClientSize.Height / 4))); } }
@@ -108,32 +115,24 @@ namespace NightFox
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             float cx = ClientSize.Width / 2f, cy = CenterY;
-            float size = LogoSize, ring = size * .72f;
-            float t = (float)clock.Elapsed.TotalSeconds;
-            using (Pen quiet = new Pen(Color.FromArgb(52, 69, 92, 145), Math.Max(1, LayoutUnits.Px(2))))
-                g.DrawEllipse(quiet, cx - ring, cy - ring, ring * 2, ring * 2);
-            using (Pen accent = new Pen(Color.FromArgb(190, 149, 119, 239), Math.Max(1, LayoutUnits.Px(3))))
-            {
-                accent.StartCap = accent.EndCap = LineCap.Round;
-                g.DrawArc(accent, cx - ring, cy - ring, ring * 2, ring * 2, motion && !failure ? (t * 95f) % 360f : -90f, 83f);
-            }
-            if (logo != null)
-            {
-                float scale = Math.Min(size / logo.Width, size / logo.Height);
-                float iw = logo.Width * scale, ih = logo.Height * scale;
-                GraphicsState saved = g.Save();
-                g.TranslateTransform(cx, cy);
-                // Smooth clockwise turn with the original logo and no resampling
-                // of intermediate frames; static when Windows disables animations.
-                if (motion && !failure) g.RotateTransform((t * 90f) % 360f);
-                g.DrawImage(logo, -iw / 2, -ih / 2, iw, ih);
-                g.Restore(saved);
-            }
+            if (logo == null) return;
+            Image image = animatedLogo != null && motion && !failure
+                ? animatedLogo.Frame(clock.Elapsed.TotalSeconds, true) : logo;
+            float scale = Math.Min((float)LogoSize / image.Width, (float)LogoSize / image.Height);
+            float w = image.Width * scale, h = image.Height * scale;
+            // Keep the entire mark fixed and upright. Only its local pixels
+            // change; there is no rotation, scale pulse or orbiting ring.
+            g.DrawImage(image, new RectangleF(cx - w / 2, cy - h / 2, w, h));
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && !released) { released = true; animation.Stop(); animation.Dispose(); if (logo != null) logo.Dispose(); }
+            if (disposing && !released)
+            {
+                released = true; animation.Stop(); animation.Dispose();
+                if (animatedLogo != null) animatedLogo.Dispose();
+                if (logo != null) logo.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

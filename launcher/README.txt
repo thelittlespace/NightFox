@@ -158,3 +158,8 @@ The storage overview also measures protected cache files read-only, with a
 bounded metadata walk (up to 12,000 entries / approximately 2.5 seconds).
 Partial measurements are labeled as such. Cache files are never selectable.
 The last audit report can be located directly in Windows Explorer.
+
+The startup artwork stays upright and fixed. The original fox tail and chest
+move subtly, the eye blinks and individual stars shimmer in a 5.6-second
+procedural loop. No rotation or external image download. Reduced-motion mode
+and startup errors retain the static original mark.
