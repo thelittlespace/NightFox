@@ -107,6 +107,9 @@ export default function App(){
  const fail=useCallback((e:unknown)=>notify(String(e),true),[notify]);
  const navigate=useCallback((next:Page)=>{
    const previous=navPage.current;if(previous===next)return;
+   // Capture synchronously before route replacement; a browser scroll event may still be queued.
+   const active=document.querySelector<HTMLElement>(".screen-stage[data-page]");
+   if(active&&active.dataset.page===previous)positions.current[previous]=active.scrollTop;
    navPage.current=next;setDirection(navDirection(previous,next));setPage(next);
  },[]);
  const openJump=(target:Jump)=>{if(target.tab)setGraphicsTab(target.tab);positions.current[target.page]=0;if(navPage.current===target.page){const el=document.querySelector<HTMLElement>(".screen-stage");if(el)el.scrollTop=0;}navigate(target.page);setQuickOpen(false);};
