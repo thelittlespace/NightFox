@@ -27,7 +27,8 @@ $webNames = @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms
 $web = Join-Path $repo 'target\webview2-sdk'
 if (!$NativeOnly) {
     & (Join-Path $PSScriptRoot 'restore-webview2.ps1') -Out $web
-    $compilerArgs += @('-define:NIGHTFOX_WEBVIEW','-r:System.Web.Extensions.dll',
+    $startupIcon = Join-Path $brand 'startup.png'
+    $compilerArgs += @('-define:NIGHTFOX_WEBVIEW','-r:System.Web.Extensions.dll',"-resource:$startupIcon,NightFox.StartupIcon",
         "-r:$(Join-Path $web $webNames[0])","-r:$(Join-Path $web $webNames[1])",
         (Join-Path $repo 'launcher\ModernLauncher.cs'), (Join-Path $repo 'launcher\LogoMotion.cs'), (Join-Path $repo 'launcher\StorageCleaner.cs'))
     foreach ($name in @('index.html','nebula.css','nightfox.css','icons.js','render-state.js','app.js')) {

@@ -40,7 +40,8 @@ namespace NightFox
                 Assert(Differences(a,b,.23f,.25f,.40f,.35f)==0, "Fox ears moved");
                 int[] closed = Snapshot(logo.Frame(3.65,true)), open = Snapshot(logo.Frame(3.95,true));
                 Assert(Differences(closed,open,.38f,.363f,.53f,.429f)>10, "Eye does not blink");
-                Assert(Differences(a,b,.538f,.222f,.642f,.33f)>10, "Stars do not shimmer");
+                int[] starEarly = Snapshot(logo.Frame(.25,true)), starLate = Snapshot(logo.Frame(1.65,true));
+                Assert(Differences(starEarly,starLate,.538f,.222f,.642f,.33f)>10, "Stars do not shimmer");
                 int[] first = Snapshot(logo.Frame(.75,true)), loop = Snapshot(logo.Frame(.75+LogoMotion.Period,true));
                 Assert(Differences(first,loop,0,0,1,1)==0, "Loop is discontinuous");
                 int[] reduced = Snapshot(logo.Frame(3.65,false));

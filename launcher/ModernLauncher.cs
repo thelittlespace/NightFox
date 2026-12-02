@@ -41,8 +41,7 @@ namespace NightFox
             Dock = DockStyle.Fill;
             BackColor = Color.FromArgb(16, 17, 30);
             AccessibleName = "NightFox startup";
-            using (PictureBox mark = Theme.Mark(160))
-                if (mark.Image != null) logo = new Bitmap(mark.Image);
+            logo = LoadStartupLogo();
             motion = MotionPreference.Enabled;
             if (motion && logo != null)
             {
@@ -63,6 +62,21 @@ namespace NightFox
             animation.Interval = 33;
             animation.Tick += delegate { Invalidate(); };
             VisibleChanged += delegate { Animate(); };
+        }
+
+        static Image LoadStartupLogo()
+        {
+            // Higher-resolution derivative of the same original artwork;
+            // the standard app icon remains unchanged.
+            try
+            {
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("NightFox.StartupIcon"))
+                    if (stream != null)
+                        using (Image image = Image.FromStream(stream)) return new Bitmap(image);
+            }
+            catch (Exception) { }
+            using (PictureBox mark = Theme.Mark(160))
+                return mark.Image != null ? new Bitmap(mark.Image) : null;
         }
 
         public void SetStage(string text)

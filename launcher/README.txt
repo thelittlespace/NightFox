@@ -163,3 +163,6 @@ The startup artwork stays upright and fixed. The original fox tail and chest
 move subtly, the eye blinks and individual stars shimmer in a 5.6-second
 procedural loop. No rotation or external image download. Reduced-motion mode
 and startup errors retain the static original mark.
+
+The startup screen embeds a 160-pixel version of the original icon for clearer
+localized motion; the existing Windows shortcut and favicon are unchanged.

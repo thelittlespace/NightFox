@@ -31,6 +31,7 @@ const ALLOWED_NAMES: &[&str] = &[
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
 const EXCEPTIONS: &[(&str, &str)] = &[
     ("branding/icon.png", "original NightFox launcher icon, generated for this fork; no game data"),
+    ("branding/startup.png", "160-pixel derivative of the same original NightFox mark for local startup animation; no game data"),
     ("branding/nightfox.png", "original NightFox logo, generated for this fork; no game data"),
     ("branding/favicon.ico", "original NightFox Windows and web icon; no game data"),
     (
