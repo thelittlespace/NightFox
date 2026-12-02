@@ -2,31 +2,32 @@
 // A single local runtime. The native host is authoritative for all actions.
 const bridge=window.chrome?.webview;
 const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Grafik','Auflösung, Darstellung und DLSS.','system'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
-const state={page:'home',data:null,pending:false,draftExtra:null};
+const state={page:'home',data:null,pending:false,draftExtra:null,scrollByPage:Object.create(null),logTab:'game',renderedPage:''};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));}
 function btn(action,label,icon='',primary=false,disabled=false){return '<button data-action="'+esc(action)+'" class="'+(primary?'primary':'quiet')+'" '+(disabled?'disabled':'')+'>'+(icon?nebulaIcon(icon):'')+esc(label)+'</button>';}
-function nav(page){state.page=Object.hasOwn(pages,page)?page:'home';document.documentElement.dataset.page=state.page;render();}
-function send(action,key='',value=''){if(!bridge||state.pending)return;state.pending=true;setBusy();bridge.postMessage(JSON.stringify({action,key,value}));}
-function setBusy(){const active=state.pending||state.data?.busy;document.querySelectorAll('button[data-action],button[data-mult],select,textarea').forEach(el=>{if(active&&!(state.data?.diagnosticBusy&&!state.pending&&['cancel-test','logs','proxy-logs','refresh'].includes(el.dataset.action)))el.disabled=true;});const refresh=document.querySelector('.topbar [data-action=refresh]');if(refresh)refresh.disabled=state.pending;const cancel=$('cancel-test');cancel.hidden=!state.data?.diagnosticBusy;cancel.disabled=state.pending;}
+function nav(page){const next=Object.hasOwn(pages,page)?page:'home';if(next!==state.page)state.scrollByPage[state.page]=$('main').scrollTop;state.page=next;document.documentElement.dataset.page=next;render();}
+function send(action,key='',value=''){if(!bridge||state.pending)return;state.pending=true;setBusy();try{bridge.postMessage(JSON.stringify({action,key,value}));}catch(error){state.pending=false;setBusy();$('status').textContent='Lokale Verbindung fehlgeschlagen: '+String(error);}}
+function setBusy(){const d=state.data,active=state.pending||d?.busy;document.querySelectorAll('#page button[data-action],#page button[data-mult],#page button[data-fg-choice],#page select,#page textarea').forEach(el=>{if(!Object.hasOwn(el.dataset,'baseDisabled'))el.dataset.baseDisabled=el.disabled?'1':'0';const allowed=d?.diagnosticBusy&&!state.pending&&['logs','proxy-logs','refresh'].includes(el.dataset.action);el.disabled=el.dataset.baseDisabled==='1'||!!(active&&!allowed);});const refresh=document.querySelector('.topbar [data-action=refresh]');if(refresh)refresh.disabled=state.pending;const cancel=$('cancel-test');cancel.hidden=!d?.diagnosticBusy;cancel.disabled=state.pending;$('play').disabled=!d?.engine||!!active;}
 function row(label,value,cls=''){return '<div class="checkrow"><span>'+esc(label)+'</span><span class="checkstate '+cls+'">'+esc(value)+'</span></div>';}
 function metric(label,value,cls=''){return '<div class="metric"><small>'+esc(label)+'</small><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
 function pathCard(title,path,action,desc){return '<div class="panel"><div class="pathrow"><div><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p></div>'+btn(action,'Auswählen','setup')+'</div><div class="path">'+esc(path||'Nicht eingerichtet')+'</div></div>';}
-function option(o){return '<div class="option"><div><label for="opt-'+esc(o.key)+'">'+esc(o.label)+'</label><small>'+(o.live?'Sofort wirksam':'Beim nächsten Start')+'</small><details id="detail-'+esc(o.key)+'"><summary>Details</summary><p>'+esc(o.hint)+'</p></details></div><select id="opt-'+esc(o.key)+'" data-option="'+esc(o.key)+'" '+(!o.enabled?'disabled':'')+'>'+o.values.map((v,i)=>'<option value="'+esc(v)+'" '+(v===o.selected?'selected':'')+'>'+esc(o.names[i])+'</option>').join('')+'</select></div>';}
+const labels={resolution:'Auflösung',display:'Anzeigemodus',dlss:'DLSS-Upscaling',mfg_unlocker:'MFG Unlocker',mfg_loader:'Lademethode',framegen:'Frame Generation',fps:'Render-Bildrate',vram:'VRAM-Budget',textures:'Texturen',water:'Wasserdarstellung',ambient:'Indirektes Licht',profile:'Spielerprofil',priority:'Prozesspriorität',build:'Engine-Build',log:'Protokollierung'};
+function option(o){return '<div class="option"><div><label for="opt-'+esc(o.key)+'">'+esc(labels[o.key]||o.label)+'</label><small>'+(o.live?'Sofort wirksam':'Beim nächsten Start')+'</small></div><select id="opt-'+esc(o.key)+'" data-option="'+esc(o.key)+'" '+(!o.enabled?'disabled':'')+'>'+o.values.map((v,i)=>'<option value="'+esc(v)+'" '+(v===o.selected?'selected':'')+'>'+esc(o.names[i])+'</option>').join('')+'</select><details id="detail-'+esc(o.key)+'"><summary>Beschreibung</summary><p>'+esc(o.hint)+'</p></details></div>';}
 function opts(section){return state.data.options.filter(o=>o.section===section);}
 function optPanel(section,title){return '<div class="panel"><h2>'+esc(title)+'</h2>'+opts(section).map(option).join('')+'</div>';}
 function readyRows(d){return row('NightFox-Engine',d.engine?'Vorhanden':'Fehlt',d.engine?'good':'warn')+row('Spiel',d.gameReady?'Eingerichtet':'Nicht eingerichtet',d.gameReady?'good':'warn')+row('Streamline',d.streamline?'Gefunden':'Optional für DLSS',d.streamline?'good':'')+row('GPU-Scheduling (HAGS)',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn');}
 function render(){
- const d=state.data,root=$('page'),scope=captureRenderState(root,state), scroll=$('main').scrollTop;
+ const d=state.data,root=$('page'),scope=captureRenderState(root,state),same=state.renderedPage===state.page,scroll=same?$('main').scrollTop:(state.scrollByPage[state.page]||0);
  const [heading,sub]=pages[state.page];$('heading').textContent=heading;$('crumb').textContent=heading.toUpperCase();$('subtitle').textContent=sub;
  for(const n of document.querySelectorAll('#nav button')){const active=n.dataset.page===state.page;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');}
  if(!d)return;
- $('version').textContent=d.version;$('ready').textContent=d.busy?'Vorgang läuft':d.engine&&d.gameReady?'Bereit zur Startprüfung':'Einrichtung erforderlich';$('ready').className='statusline '+(d.engine&&d.gameReady?'good':'warn');$('status').textContent=d.status||'Nur lokal · keine Spieldateien enthalten';
+ $('version').textContent=d.version;$('ready').textContent=d.busy?'Vorgang läuft':d.engine&&d.gameReady?'Bereit zur Startprüfung':'Einrichtung erforderlich';$('ready').className='statusline '+(d.busy?'warn':d.engine&&d.gameReady?'good':'warn');$('status').textContent=d.status||'Nur lokal · keine Spieldateien enthalten';
  $('play').disabled=!d.engine||d.busy||state.pending;$('play').innerHTML=nebulaIcon('play')+'Spielen';
  const fg=d.options.find(o=>o.key==='framegen'),mult=fg?.selected==='1'?'2':fg?.selected;
  let body='';
  if(state.page==='home'){
-  body='<div class="hero panel"><div><span class="eyebrow">NIGHTFOX · EINZELNE RUNTIME</span><h2>Dein nächster<br>Spielstart.</h2><p>Lokale Engine, eigene Spieldateien, individuelle Grafikeinstellungen. Alles an einem Ort.</p><div class="actions">'+btn('play','NightFox starten','play',true,!d.engine||d.busy)+'<button data-page="setup">Einrichtung</button></div></div><img src="/logo.png" alt="NightFox"></div>'+
+  body='<div class="hero panel"><div><span class="eyebrow">NIGHTFOX · EINZELNE RUNTIME</span><h2>Bereit für NightFox.</h2><p>Lokale Engine, eigene Spieldateien, individuelle Grafikeinstellungen. Alles an einem Ort.</p><div class="actions">'+btn('play','NightFox starten','play',true,!d.engine||d.busy)+'<button data-page="setup">Einrichtung</button></div></div><img src="/logo.png" alt="NightFox"></div>'+
   '<div class="metrics">'+metric('Grafikkarte',d.gpu||'Nicht ermittelt')+metric('Videospeicher',d.vram>0?d.vram.toFixed(1)+' GB':'Unbekannt')+metric('MFG-Anforderung',d.mfgRequest||'Aus')+'</div>'+
   '<div class="grid"><div class="panel"><h2>Startprüfung</h2>'+readyRows(d)+'</div><div class="panel"><h2>Aktives Profil</h2>'+row('Auflösung',d.resolution)+row('DLSS',d.dlss)+row('Frame Generation',d.framegen)+row('Spielerprofil',d.profile)+'<div class="actions"><button data-page="graphics">Grafik anpassen</button><button data-page="mfg">MFG konfigurieren</button></div></div></div>';
  }else if(state.page==='setup'){
@@ -34,22 +35,55 @@ function render(){
  }else if(state.page==='graphics'){body=(!d.streamline?'<div class="callout warning">Für DLSS bitte zunächst Streamline unter Einrichtung auswählen.</div>':'')+optPanel(0,'Darstellung & Upscaling');}
  else if(state.page==='mfg'){
   const legacy=d.legacyRtx,active=d.mfgEnabled;
+  const eligible=legacy||d.nativeDlssFg===true;
   const choices=['2','3','4','5','6'].filter(n=>fg?.values.includes(n==='2'?'1':n));
-  body='<div class="panel"><span class="eyebrow">EXPERIMENTELLE FRAME GENERATION</span><h2 style="margin-top:10px">MFG Control Center</h2><p>Die Anzeige eines Multiplikators bestätigt noch keine erzeugten Bilder. Prüfe die tatsächliche Ausgabe mit dem GPU-Test.</p>'+
-    '<div class="metrics">'+metric('GPU',legacy?'RTX 20/30':d.gpu||'Unbekannt')+metric('Unlocker',d.installState,d.installState==='Verifiziert'?'good':'warn')+metric('Test',d.testState||'Nicht geprüft')+'</div>'+
-    (legacy?'<div class="multipliers" aria-label="MFG-Multiplikator">'+choices.map(n=>'<button data-mult="'+n+'" aria-pressed="'+(mult===n)+'" class="'+(mult===n?'selected':'')+'" '+(!active||!d.streamline||d.dlssOff?'disabled':'')+'>'+n+'×</button>').join('')+'</div>':'')+
-    '<div class="actions">'+btn('install-mfg','Installieren / prüfen','download',false,!legacy||!active||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.busy)+'</div></div>'+
-    (legacy?'<div class="callout">WinMM nutzt den dokumentierten Proxy-Ladeweg. Direct ist als Alternative verfügbar. In der Mod-Oberfläche (Backspace) „Follow game“ auswählen; höhere Multiplikatoren sind experimentell.</div>':'<div class="callout">Die optionale Legacy-Mod ist nur für erkannte GeForce RTX 20/30 vorgesehen. Native Frame Generation und FSR bleiben GPU-abhängig verfügbar.</div>')+
-    optPanel(1,'Frame Generation & Ladeweg')+'<div class="panel"><h2>Voraussetzungen</h2>'+readyRows(d)+row('DLSS',d.dlssOff?'Aus':'Aktiviert',d.dlssOff?'warn':'good')+row('MFG-Plugins',d.mfgMissing||'Vorhanden',d.mfgMissing?'warn':'good')+row('Ladeweg',d.loader)+row('Letzter GPU-Test',d.testState||'Nicht ausgeführt')+'</div>';
+  const setupNeeded=!d.streamline||d.dlssOff;
+  const blocked=!eligible||setupNeeded||(legacy&&!active)||!fg?.enabled;
+  const pendingReasons=[];
+  if(!d.engine)pendingReasons.push('Engine fehlt');
+  if(!d.streamline)pendingReasons.push('Streamline auswählen');
+  else if(d.dlssOff)pendingReasons.push('DLSS einschalten');
+  if(d.hags===0)pendingReasons.push('HAGS einschalten und Windows neu starten');
+  if(d.mfgMissing&&d.streamline&&!d.dlssOff)pendingReasons.push('SDK prüfen: '+d.mfgMissing);
+  if(legacy&&!active)pendingReasons.push('Unlocker aktivieren');
+  if(legacy&&active&&!d.canTest&&pendingReasons.length===0)pendingReasons.push('DLSS-Multiplikator wählen');
+  const requested=d.mfgRequest||'Aus';
+  const verified=d.testState==='Bestanden'&&requested!=='Aus';
+  const alternative=[['0','Aus'],['fsr','AMD FSR 3 · 2×'],['lossless','Lossless Scaling']];
+  const modOptions=opts(1).filter(o=>o.key!=='framegen');
+  body='<div class="panel"><div class="mfg-head"><div><span class="eyebrow">FRAME GENERATION</span><h2>MFG Control Center</h2><p>Mod, Multiplikator und Diagnose getrennt verwalten.</p></div><span class="mfg-state '+(verified?'good':'')+'">'+esc(verified?'GPU-Test bestanden':legacy?'Experimentell':'GPU-abhängig')+'</span></div>'+
+    '<div class="metrics">'+metric('Anforderung',requested)+metric('Unlocker',legacy?d.installState:'Nicht benötigt',legacy&&d.installState==='Verifiziert'?'good':'')+metric('GPU-Test',d.testState||'Nicht geprüft',verified?'good':'')+'</div></div>'+
+    '<div class="mfg-layout"><div class="panel"><h2>Konfiguration</h2><p>Änderungen werden gespeichert und beim nächsten Spielstart angewendet.</p>'+
+    modOptions.map(option).join('')+
+    '<div class="mfg-label">DLSS Frame Generation</div>'+
+    (eligible?'<div class="multipliers" role="group" aria-label="DLSS-Multiplikator">'+choices.map(n=>'<button data-mult="'+n+'" aria-pressed="'+(mult===n)+'" class="'+(mult===n?'selected':'')+'" '+(blocked?'disabled':'')+'>'+n+'×</button>').join('')+'</div>':'<p class="smallnote">DLSS Frame Generation ist für diese erkannte GPU nicht verfügbar.</p>')+
+    '<div class="mfg-label">Alternativen</div><div class="modebar" role="group" aria-label="Alternative Frame-Generation-Modi">'+alternative.filter(([v])=>fg?.values.includes(v)).map(([v,label])=>'<button data-fg-choice="'+v+'" class="'+(fg.selected===v?'selected':'')+'" aria-pressed="'+(fg.selected===v)+'" '+(!fg.enabled?'disabled':'')+'>'+esc(label)+'</button>').join('')+'</div>'+
+    (fg?'<details id="detail-framegen"><summary>Details zu Frame Generation</summary><p>'+esc(fg.hint)+'</p></details>':'')+
+    '</div><div class="panel"><h2>Installation & Prüfung</h2><p>Die Installation prüft die DLL. Der GPU-Test prüft die angeforderte Ausgabe in einer synthetischen Testszene.</p>'+
+    row('Grafikkarte',d.gpu||'Nicht ermittelt')+row('Ladeweg',legacy?d.loader:'Nativ / alternativ')+
+    row('Streamline',d.streamline?'Gefunden':'Fehlt',d.streamline?'good':'warn')+
+    row('DLSS',d.dlssOff?'Aus':'Aktiviert',d.dlssOff?'warn':'good')+
+    row('HAGS',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn')+
+    row('SDK-Plugins',!d.streamline||d.dlssOff?'Nicht geprüft':d.mfgMissing||'Vorhanden',d.streamline&&!d.dlssOff&&!d.mfgMissing?'good':'')+
+    (pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':'')+
+    '<div class="actions">'+btn('install-mfg','Installieren / prüfen','download',false,!legacy||!active||!d.engine||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.hags===0||d.busy)+'<button data-page="diagnostics">Protokolle</button></div></div></div>'+
+    '<div class="panel"><h2>Hinweise</h2><p>Ein ausgewählter Multiplikator ist keine FPS-Messung. Ein bestandener Test gilt nur für die Testszene und das aktuelle Profil.</p>'+
+    (legacy?'<p class="smallnote">WinMM ist der dokumentierte Proxy-Ladeweg; Direct bleibt als Alternative verfügbar. Im Spiel mit Backspace das Mod-Menü öffnen und „Follow game“ auswählen. Die Mod ist nicht von NVIDIA unterstützt.</p>':'<p class="smallnote">Die Legacy-Mod ist ausschließlich für erkannte GeForce RTX 20/30 vorgesehen.</p>')+'</div>';
  }else if(state.page==='performance'){body=optPanel(2,'Rendering & Speicher');}
  else if(state.page==='system'){body=optPanel(3,'Spielerprofil & System')+'<div class="panel"><h2>Erweiterte Engine-Optionen</h2><p>Nur für erfahrene Nutzer. Änderungen gelten beim nächsten Start.</p><textarea id="extra" aria-label="Engine-Optionen">'+esc(state.draftExtra??d.extra)+'</textarea><div class="actions">'+btn('save-extra','Optionen speichern','settings')+btn('controls','Steuerung','tools')+btn('shortcut','Desktop-Verknüpfung','plus')+'</div></div>';}
- else{body='<div class="panel"><h2>Diagnose & Protokolle</h2><p>Die Protokolle werden ausschließlich lokal gespeichert. Die Prüfung führt keinen Spielstart aus.</p><div class="actions">'+btn('refresh','Aktualisieren','refresh')+btn('logs','Logs öffnen','logs')+btn('proxy-logs','WinMM-Ordner','storage')+'</div><div class="path">'+esc(d.logDir)+'</div></div><div class="panel"><h2>MFG-Installation</h2><pre class="log">'+esc(d.installLog||'Noch kein Installationsprotokoll.')+'</pre></div><div class="panel"><h2>Letzter GPU-Test</h2><pre class="log">'+esc(d.testLog||'Noch kein GPU-Test durchgeführt.')+'</pre></div><div class="panel"><h2>Letzter Spielstart</h2><pre class="log">'+esc(d.gameLog||'Noch kein Spielprotokoll.')+'</pre></div>';}
- root.innerHTML=body;
- restoreRenderState(root,state,scope);$('main').scrollTop=scope?scroll:0;
+ else{
+  const logChoices=[['game','Spielstart',d.gameLog],['install','MFG-Installation',d.installLog],['test','GPU-Test',d.testLog]];
+  const selected=logChoices.find(x=>x[0]===state.logTab)||logChoices[0];
+  body='<div class="panel"><h2>Diagnose & Protokolle</h2><p>Lokale Protokolle. Hier wird jeweils ein begrenzter Ausschnitt der letzten Datei angezeigt.</p><div class="actions">'+btn('refresh','Aktualisieren','refresh')+btn('logs','Logs öffnen','logs')+btn('proxy-logs','WinMM-Ordner','storage')+'</div><div class="path">'+esc(d.logDir)+'</div></div>'+
+  '<div class="panel"><h2>Letzte Protokolle</h2><div class="logtabs" role="group" aria-label="Protokoll auswählen">'+logChoices.map(([key,label])=>'<button data-log="'+key+'" class="'+(key===selected[0]?'selected':'')+'" aria-pressed="'+(key===selected[0])+'">'+esc(label)+'</button>').join('')+'</div><pre id="log-view" class="log" tabindex="0" aria-label="'+esc(selected[1])+'">'+esc(selected[2]||'Noch kein Protokoll vorhanden.')+'</pre></div>';
+ }
+
+ if(!same||state.lastBody!==body){root.innerHTML=body;state.lastBody=body;restoreRenderState(root,state,scope);}
+ state.renderedPage=state.page;$('main').scrollTop=scroll;
  setBusy();
 }
 for(const el of document.querySelectorAll('#nav button')){const key=el.dataset.page;const text=el.textContent;el.setAttribute('aria-label',text);el.title=text;el.innerHTML=nebulaIcon(pages[key][2])+'<span class="navtext">'+esc(text)+'</span>';}
-document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,'',action==='save-extra'?$('extra')?.value||'':'');}});
+document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){if(['game','install','test'].includes(el.dataset.log)){state.logTab=el.dataset.log;render();}return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,'',action==='save-extra'?$('extra')?.value||'':'');}});
 document.addEventListener('input',e=>{if(e.target.id==='extra')state.draftExtra=e.target.value;});
 document.addEventListener('change',e=>{const el=e.target.closest('select[data-option]');if(el)send('option',el.dataset.option,el.value);});
 if(bridge){bridge.addEventListener('message',e=>{try{const message=typeof e.data==='string'?JSON.parse(e.data):e.data;if(message.type==='state'){state.pending=false;state.data=message.data;if(state.draftExtra===state.data.extra)state.draftExtra=null;render();}else if(message.type==='error'){state.pending=false;$('toast').textContent=message.message;$('toast').hidden=false;render();setTimeout(()=>$('toast').hidden=true,7000);}}catch(error){$('status').textContent='Oberflächenfehler: '+String(error);}});bridge.postMessage(JSON.stringify({action:'ready',key:'',value:''}));}

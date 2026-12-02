@@ -62,3 +62,13 @@ test('all seven pages render with a synthetic NightFox profile and escape log te
  received({data:JSON.stringify({type:'state',data:{...fixture,busy:true,diagnosticBusy:true}})});assert.ok(!el('cancel-test').hidden);
  received({data:JSON.stringify({type:'state',data:fixture})});assert.ok(el('cancel-test').hidden);
 });
+
+test('page scroller is bounded and navigation restores scroll position',()=>{
+ const html=read('launcher/ui/index.html'),css=read('launcher/ui/nightfox.css'),nebula=read('launcher/ui/nebula.css'),js=read('launcher/ui/app.js');
+ assert.ok(html.includes('id="main" tabindex="0"'));
+ assert.ok(/\.workspace\s*\{[^}]*height:100%[^}]*overflow:hidden/.test(css));
+ assert.ok(/#main\s*\{[^}]*flex:1 1 0px[^}]*height:0[^}]*min-height:0[^}]*overflow-y:scroll/.test(css));
+ assert.ok(!nebula.includes('align-self:start'));
+ assert.ok(js.includes('state.scrollByPage[state.page]'));
+ assert.ok(js.includes('state.lastBody!==body'));
+});

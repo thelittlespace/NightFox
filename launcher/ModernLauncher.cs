@@ -277,10 +277,11 @@ namespace NightFox
                 modern.Send(json.Serialize(new { type = "state", data = new {
                     version = Application.ProductVersion, engine = File.Exists(Victory), enginePath = Victory,
                     gpu = card.Name, vram = card.Gb, legacyRtx = card.LegacyRtx,
+                    nativeDlssFg = card.Nvidia && System.Text.RegularExpressions.Regex.IsMatch(card.Name, @"\bRTX\s*(40|50)\d\d\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
                     game = gamePath, gameReady = File.Exists(gamePath), streamline = Settings.StreamlineDir(store),
                     cache = cache.Length == 0 ? Settings.DefaultCacheDir : cache, hags = Recommended.GpuScheduling(),
                     mfgEnabled = enabled, mfgRequest = mfg ? (frames ?? "2") + "x" : "Aus",
-                    mfgMissing = missing, canTest = card.LegacyRtx && mfg && missing == null && File.Exists(Victory),
+                    mfgMissing = missing, canTest = card.LegacyRtx && mfg && missing == null && File.Exists(Victory) && Recommended.GpuScheduling() != 0,
                     dlssOff = !Settings.On(env, "VICTORY_DLSS"), loader = store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM" : "Direct",
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
                     installState = installState, testState = proof, status = status.Text, options = options,
