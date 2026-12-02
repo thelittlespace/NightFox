@@ -650,7 +650,7 @@ namespace NightFox
             catch (PathTooLongException) { return "Streamline folder path too long"; }
         }
 
-        public static Dictionary<string, string> Environment_(Store s, Card card)
+        public static Dictionary<string, string> Environment_(Store s, Card card, bool writeControls = true)
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string kv in Base) { int eq = kv.IndexOf('='); env[kv.Substring(0, eq)] = kv.Substring(eq + 1); }
@@ -700,7 +700,7 @@ namespace NightFox
                 if (!env.ContainsKey("VICTORY_VRAM_BUDGET_MB") && card.Gb > 4) env["VICTORY_VRAM_BUDGET_MB"] = ((int)((card.Gb - 2.5) * 1024)).ToString();
             }
             env["VICTORY_LAUNCHER_KEYS"] = "1";
-            if (!File.Exists(ControlSet.FilePath)) ControlSet.Load().Save();
+            if (writeControls && !File.Exists(ControlSet.FilePath)) ControlSet.Load().Save();
             env["VICTORY_CONTROLS_FILE"] = ControlSet.FilePath;
             if (CacheDir(s).Length > 0) env["VICTORY_CACHE_DIR"] = CacheDir(s);
             string fps = s.Get("fps", "title");
@@ -1613,6 +1613,12 @@ namespace NightFox
             pages[section].BringToFront();
         }
 
+        public bool CanChoose(string key)
+        {
+            ComboBox c;
+            return boxes.TryGetValue(key, out c) && c.Enabled;
+        }
+
         public bool HasOpenDropdown()
         {
             foreach (ComboBox c in boxes.Values) if (c.DroppedDown) return true;
@@ -2238,7 +2244,7 @@ namespace NightFox
         }
     }
 
-    class MainForm : ResponsiveForm
+    partial class MainForm : ResponsiveForm
     {
         readonly Store store = Store.Load();
         readonly Card card = Card.Detect();
@@ -2266,6 +2272,7 @@ namespace NightFox
 
         readonly bool playAtOnce;
         readonly bool prepareOnly;
+        readonly bool nativeOnly;
 
         // Arguments: --game <folder or executable> sets the game folder; --play starts at once
         // with the saved settings (for a shortcut that skips this window); --prepare translates the
@@ -2275,7 +2282,8 @@ namespace NightFox
         {
             for (int n = 0; n < args.Length; n++)
             {
-                if (args[n] == "--play") playAtOnce = true;
+                if (args[n] == "--native") nativeOnly = true;
+                else if (args[n] == "--play") playAtOnce = true;
                 else if (args[n] == "--prepare") { playAtOnce = true; prepareOnly = true; }
                 else if (args[n] == "--game" && n + 1 < args.Length)
                 {
@@ -2312,6 +2320,9 @@ namespace NightFox
 
             panel = new OptionsPanel(store, card, false);
             panel.Refreshed += RefreshOverview;
+#if NIGHTFOX_WEBVIEW
+            panel.Refreshed += PublishModern;
+#endif
 
             advancedPage = new LauncherPage();
             advancedPage.Heading("Advanced", "Optional engine switches for experienced users. Leave empty to use NightFox defaults.");
@@ -2362,6 +2373,9 @@ namespace NightFox
             status.BorderStyle = BorderStyle.None; status.BackColor = footer.BackColor; status.ForeColor = Theme.Dim; status.Font = Theme.Small;
             status.AccessibleName = "Launcher status and errors";
             status.Text = "Ready. Choose your game and settings, then press Play.";
+#if NIGHTFOX_WEBVIEW
+            status.TextChanged += delegate { PublishModern(); };
+#endif
             Button play = LayoutUnits.Button("Play", true, 48);
             play.Dock = DockStyle.Fill; play.Margin = new Padding(LayoutUnits.Px(10), LayoutUnits.Px(3), 0, LayoutUnits.Px(3));
             play.Click += delegate { Play(); };
@@ -2372,9 +2386,17 @@ namespace NightFox
             SelectPage(Setup);
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
-            Shown += delegate { FirstStart(); };
+            Shown += delegate {
+#if NIGHTFOX_WEBVIEW
+                if (!nativeOnly && !playAtOnce) { OpenModern(); return; }
+#endif
+                FirstStart();
+            };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+#if NIGHTFOX_WEBVIEW
+                if (diagnosticBusy) { e.Cancel = true; status.Text = "Cancel the diagnostic before closing NightFox."; return; }
+#endif
                 store.Set("extra", extraBox.Text.Replace("\r", ""));
                 store.Save();
                 if (game != null && !quitting) { e.Cancel = true; Hide(); }
@@ -2583,6 +2605,9 @@ namespace NightFox
         void Play()
         {
             if (game != null || loading != null) return;
+#if NIGHTFOX_WEBVIEW
+            if (diagnosticBusy) return;
+#endif
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
             if (!File.Exists(Victory)) { status.Text = "nightfox-engine.exe is not beside this launcher."; return; }
@@ -2776,7 +2801,7 @@ namespace NightFox
                 };
                 p.OutputDataReceived += on;
                 p.ErrorDataReceived += on;
-                lock (gate) { w.WriteLine("> nightfox-engine.exe " + arguments); }
+                lock (gate) { w.WriteLine("> " + (engineOverride ?? Victory) + " " + arguments); }
                 p.Start();
                 tool = p;
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
