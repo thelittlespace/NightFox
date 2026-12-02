@@ -160,7 +160,7 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let launcher_ui = matches!(path,
         "launcher/ui/index.html" | "launcher/ui/nebula.css" | "launcher/ui/nightfox.css"
         | "launcher/ui/icons.js" | "launcher/ui/render-state.js" | "launcher/ui/app.js"
-        | "launcher/NightFox.exe.config" | "tests/desktop-ui.test.js");
+        | "launcher/NightFox.exe.config" | "tests/desktop-ui.test.js" | "tests/desktop-layout-browser.js");
     if !allowed && !launcher_ui {
         problems.push("file type not on the allowlist".to_owned());
     }

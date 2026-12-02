@@ -38,6 +38,9 @@ jobs:
           node --check launcher/ui/icons.js
           node --check launcher/ui/render-state.js
           node --test tests/desktop-ui.test.js
+      - name: Browser layout and scroll regression (Edge)
+        shell: pwsh
+        run: node tests/desktop-layout-browser.js
       - name: Compile desktop launcher
         shell: powershell
         run: .\scripts\build-launcher.ps1
