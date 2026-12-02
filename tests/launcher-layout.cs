@@ -39,7 +39,7 @@ namespace NightFox
                             }
                     }
                 }
-                Assert(counts[0] == 3 && counts[1] == 3 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
+                Assert(counts[0] == 3 && counts[1] == 4 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
             }
         }
 
@@ -141,8 +141,47 @@ namespace NightFox
                 try { MfgProxy.CopyVerified(from, to, hash); }
                 catch (System.IO.IOException) { refused = true; }
                 Assert(refused && System.IO.File.ReadAllText(to) == "unrelated file", "Existing foreign file was overwritten");
+                string foreign = System.IO.Path.Combine(dir, "dxgi.dll");
+                System.IO.File.WriteAllText(foreign, "synthetic foreign executable");
+                refused = false;
+                try { MfgProxy.CheckRuntimeDirectory(dir, "nightfox-engine.exe", false); }
+                catch (System.IO.IOException) { refused = true; }
+                Assert(refused, "Unexpected executable accepted in managed proxy directory");
+                System.IO.File.Delete(foreign);
+                MfgProxy.CheckRuntimeDirectory(dir, "nightfox-engine.exe", false);
             }
             finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        static void CheckAtomicSettings()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nightfox-settings-test-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string file = System.IO.Path.Combine(dir, "settings.ini");
+                Store.WriteSettingsAtomic(file, new string[] { "first=1" });
+                Store.WriteSettingsAtomic(file, new string[] { "second=2" });
+                Assert(System.IO.File.ReadAllLines(file)[0] == "second=2", "Atomic settings replacement failed");
+                Assert(System.IO.Directory.GetFiles(dir).Length == 1, "Temporary settings file was left behind");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        static void CheckLoadingWindow()
+        {
+            using (LoadingForm form = new LoadingForm())
+            {
+                form.Show();
+                Application.DoEvents();
+                form.Show_("Test preparation", new string('x', 4000), 2, 5);
+                form.CanSkip(true);
+                Application.DoEvents();
+                Assert(form.ClientSize.Height > 0, "Preparation window has no client area");
+                form.Show_("Test unknown progress", "Details remain visible", -1, 0);
+                form.CanSkip(false);
+                form.Close();
+            }
         }
 
         [STAThread]
@@ -152,6 +191,8 @@ namespace NightFox
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             CheckOptions();
+            CheckAtomicSettings();
+            CheckLoadingWindow();
             CheckProxy();
             CheckCard();
             CheckShell();

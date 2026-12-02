@@ -171,18 +171,38 @@ namespace NightFox
 
         public void Set(string key, string value) { values[key] = value ?? ""; }
 
+        public string LastSaveError { get; private set; }
+
+        internal static void WriteSettingsAtomic(string path, string[] lines)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(temp, lines, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public void Save()
         {
+            LastSaveError = null;
             try
             {
                 Directory.CreateDirectory(Dir);
                 List<string> lines = new List<string>();
                 foreach (KeyValuePair<string, string> p in values) lines.Add(p.Key + "=" + p.Value.Replace("\r", "").Replace("\\", "\\\\").Replace("\n", "\\n"));
                 lines.Sort(StringComparer.Ordinal);
-                File.WriteAllLines(File_, lines.ToArray(), new UTF8Encoding(false));
+                WriteSettingsAtomic(File_, lines.ToArray());
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException ex) { LastSaveError = ex.Message; }
+            catch (UnauthorizedAccessException ex) { LastSaveError = ex.Message; }
         }
     }
 
@@ -369,10 +389,21 @@ namespace NightFox
         public string Name = "";
         public double Gb;   // 0: not found
         public bool Nvidia { get { return Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("GeForce RTX", StringComparison.OrdinalIgnoreCase) >= 0; } }
-        // DLSS Multi Frame Generation (3x through 6x): GeForce RTX 50 cards.
-        public bool Rtx50 { get { return Nvidia && System.Text.RegularExpressions.Regex.IsMatch(Name, @"RTX\s*50\d\d"); } }
-        // Only consumer GeForce RTX 20/30 are offered the third-party mod.
-        public bool LegacyRtx { get { return Nvidia && Regex.IsMatch(Name, @"\bGeForce\s+RTX\s*(20|30)\d\d\b", RegexOptions.IgnoreCase); } }
+        // Use the same conservative consumer GPU classification in both UIs,
+        // recommendations and environment mapping. Do not mistake RTX 5000
+        // Ada workstation cards or GTX cards for GeForce RTX 50-series GPUs.
+        public int ConsumerRtxSeries
+        {
+            get
+            {
+                Match m = Regex.Match(Name ?? "", @"\bGeForce\s+RTX\s*(20|30|40|50)\d{2}\b", RegexOptions.IgnoreCase);
+                return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+            }
+        }
+        public bool Rtx50 { get { return ConsumerRtxSeries == 50; } }
+        public bool NativeDlssFg { get { return ConsumerRtxSeries == 40 || ConsumerRtxSeries == 50; } }
+        public bool LegacyRtx { get { return ConsumerRtxSeries == 20 || ConsumerRtxSeries == 30; } }
+        public bool Rtx { get { return Nvidia && Regex.IsMatch(Name ?? "", @"\bRTX\b", RegexOptions.IgnoreCase); } }
         public bool Amd { get { return Name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0; } }
 
         public static Card Detect()
@@ -479,18 +510,25 @@ namespace NightFox
                 new Opt("mfg_unlocker", "MFG Unlocker", false, "0",
                     new string[] { "0", "1" },
                     new string[] { "Off", "On (RTX 20/30, third-party mod)" },
-                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. Downloaded and SHA-256 checked at Play with DLSS Frame Generation selected. Not supported by NVIDIA. Choose Follow game in the mod menu. Turn off and restart if unstable. No driver files are changed."),
+                    "Experimental mod from github.com/dashdogy/MFG-Unlocker. After explicit activation, NightFox selects a DLSS FG mode (2x initially if none was selected), enables DLSS if necessary, and checks the mod before Play. NightFox sets Follow game before each managed launch. Not supported by NVIDIA. No driver files are changed."),
                 new Opt("mfg_loader", "MFG loading method", false, "winmm",
                     new string[] { "winmm", "direct" },
                     new string[] { "WinMM proxy (community guide)", "Direct DLL loading (previous method)" },
                     "WinMM: the verified MFG Unlocker is placed as winmm.dll beside an isolated copy of the NightFox engine, as in the community guide and official mod documentation. Only used when DLSS Frame Generation and MFG are enabled. The ordinary launcher and engine folder are left unchanged. Direct uses the previous explicit DLL-loading method. Restart to change the method."),
+                new Opt("mfg_game_unlock", "Game FG compatibility unlock", false, "1",
+                    new string[] { "0", "1" },
+                    new string[] { "Off (real GPU description)", "On before launch (WinMM, experimental)" },
+                    "MFG Unlocker v1.7.2's documented Game FG option: Unlock. NightFox writes [Compatibility] GpuNameOverride in RTX40MFG-UI.ini beside the managed WinMM engine before starting it. The game-facing adapter name/device ID can be changed to RTX 4090, not the physical GPU. This is not a feature or output verification. Disable if it interferes with adapter detection. Only available with the optional WinMM mod."),
                 new Opt("framegen", "Frame Generation", false, "0",
-                    card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
+                    card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } :
+                    card.NativeDlssFg ? new string[] { "0", "1", "fsr", "lossless" } : new string[] { "0", "fsr", "lossless" },
                     card.LegacyRtx
                         ? new string[] { "Off", "2x (MFG Unlocker, needs DLSS)", "3x (MFG Unlocker, experimental)", "4x (MFG Unlocker, experimental)", "5x (MFG Unlocker, experimental)", "6x (MFG Unlocker, experimental)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                         : card.Rtx50
                             ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "5x (Multi Frame Generation, untested)", "6x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
-                            : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
+                            : card.NativeDlssFg
+                                ? new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
+                                : new string[] { "Off", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x through 6x are available on supported RTX 50 cards and experimental with MFG Unlocker on RTX 20/30; the runtime limits the count to what the driver or mod reports. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside nightfox-engine.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
@@ -600,7 +638,44 @@ namespace NightFox
 
         public static bool DlssUsable(Store s, Card card)
         {
-            return StreamlineDir(s).Length > 0 && (card.Nvidia || card.Gb == 0);
+            return StreamlineDir(s).Length > 0 && (card.Rtx || string.IsNullOrEmpty(card.Name));
+        }
+
+        // This is a saved request, not a guarantee of working MFG. The
+        // caller must obtain explicit consent before enabling third-party code.
+        public static void ConfigureMfgProfile(Store s, Card card, bool recommended)
+        {
+            if (!card.LegacyRtx) throw new InvalidOperationException("MFG Unlocker is only offered on recognized GeForce RTX 20/30.");
+            s.Set("mfg_unlocker", "1");
+            if (!IsDlssFg(s.Get("framegen", "0"))) s.Set("framegen", "1");
+            if (s.Get("dlss", "balanced") == "off") s.Set("dlss", "balanced");
+            if (recommended)
+            {
+                s.Set("mfg_loader", "winmm");
+                s.Set("mfg_game_unlock", "1");
+                s.Set("display", "fullscreen");
+                if (card.Gb > 0 && card.Gb < 10) s.Set("resolution", "1080");
+                s.Set("dlss", "balanced");
+            }
+        }
+
+        public static bool GameFgUnlock(Store s, Card card)
+        {
+            return card.LegacyRtx && s.Get("mfg_unlocker", "0") == "1" &&
+                s.Get("mfg_loader", "winmm") == "winmm" && s.Get("mfg_game_unlock", "1") == "1";
+        }
+
+        public static string MissingDlssPlugin(Dictionary<string, string> env)
+        {
+            string dir;
+            if (!env.TryGetValue("VICTORY_STREAMLINE_DIR", out dir) || string.IsNullOrWhiteSpace(dir)) return "Streamline folder not set";
+            try
+            {
+                foreach (string file in new string[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll" })
+                    if (!File.Exists(Path.Combine(dir, file))) return file;
+                return null;
+            }
+            catch (Exception ex) { return "Invalid Streamline folder: " + ex.Message; }
         }
 
         // One definition of the DLSS FG choices, shared by environment and menu.
@@ -626,7 +701,7 @@ namespace NightFox
         public static void SetDlssFg(Dictionary<string, string> env, Card card, string fg, bool mfg)
         {
             bool legacyMod = mfg && card.LegacyRtx;
-            bool nativeTwo = fg == "1" && !card.LegacyRtx && (card.Nvidia || string.IsNullOrEmpty(card.Name));
+            bool nativeTwo = fg == "1" && card.NativeDlssFg;
             if (IsDlssFg(fg) && (legacyMod || card.Rtx50 || nativeTwo))
             {
                 env["VICTORY_FRAMEGEN"] = "1";
@@ -650,7 +725,58 @@ namespace NightFox
             catch (PathTooLongException) { return "Streamline folder path too long"; }
         }
 
-        public static Dictionary<string, string> Environment_(Store s, Card card)
+        // Return a precise reason instead of quietly starting without a
+        // requested DLSS multiplier. This checks the effective launch switches,
+        // including advanced overrides, and does not change saved preferences.
+        public static string FrameGenerationProblem(Store s, Card card, Dictionary<string, string> env)
+        {
+            bool selected = IsDlssFg(s.Get("framegen", "0"));
+            bool dlssFg = On(env, "VICTORY_FRAMEGEN");
+            bool fsr = On(env, "VICTORY_FSR_FRAMEGEN");
+            bool mod = On(env, "VICTORY_MFG_UNLOCKER");
+            if (selected && !dlssFg)
+            {
+                if (!card.LegacyRtx && !card.NativeDlssFg)
+                    return "DLSS Frame Generation ist auf der erkannten GPU nicht verfügbar. Wähle Aus oder eine Alternative.";
+                if (!On(env, "VICTORY_DLSS"))
+                    return "DLSS Frame Generation ist ausgewählt, aber DLSS oder Streamline fehlt. Prüfe Grafik und Einrichtung.";
+                if (card.LegacyRtx && !mod)
+                    return "DLSS Frame Generation auf RTX 20/30 benötigt den aktivierten MFG Unlocker.";
+                return "Die gespeicherte Frame Generation wird durch die aktuellen Einstellungen oder erweiterten Schalter deaktiviert.";
+            }
+            if (!dlssFg) return null;
+            if (!card.LegacyRtx && !card.NativeDlssFg)
+                return "DLSS Frame Generation ist auf der erkannten GPU nicht verfügbar.";
+            if (!On(env, "VICTORY_DLSS"))
+                return "DLSS Frame Generation benötigt aktives DLSS.";
+            if (mod && fsr)
+                return "MFG und FSR 3 dürfen nicht gleichzeitig angefordert werden. Prüfe erweiterte Engine-Optionen.";
+            if (mod && !card.LegacyRtx)
+                return "Der optionale MFG Unlocker ist nur für erkannte GeForce RTX 20/30 vorgesehen.";
+            if (!mod && !card.NativeDlssFg && card.LegacyRtx)
+                return "DLSS Frame Generation auf RTX 20/30 benötigt den aktivierten MFG Unlocker.";
+            if (selected && !On(env, "VICTORY_DLSS"))
+                return "Schalte DLSS ein, bevor du den ausgewählten DLSS-Multiplikator verwendest.";
+            string frames;
+            int multiplier = 2;
+            if (env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames) &&
+                (!int.TryParse(frames.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out multiplier) || multiplier < 2 || multiplier > 6))
+                return "Der Frame-Generation-Multiplikator muss eine ganze Zahl zwischen 2 und 6 sein.";
+            if (card.ConsumerRtxSeries == 40 && multiplier > 2)
+                return "Für RTX 40 ist im Launcher natives 2x vorgesehen. Prüfe den Multiplikator in den erweiterten Optionen.";
+            if (mod)
+            {
+                if (!NeedsMfg(env))
+                    return "MFG benötigt DLSS, DLSS Frame Generation und geordnete Submissions (THIN oder ASYNC_SUBMIT).";
+                if (On(env, "VICTORY_STREAMLINE_PRESENT"))
+                    return "STREAMLINE_PRESENT ist mit dem strikten MFG-Test nicht kombinierbar.";
+                string missing = MissingMfgPlugin(env);
+                if (missing != null) return "MFG benötigt das vollständige Streamline SDK. Fehlt: " + missing;
+            }
+            return null;
+        }
+
+        public static Dictionary<string, string> Environment_(Store s, Card card, bool writeControls = true)
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string kv in Base) { int eq = kv.IndexOf('='); env[kv.Substring(0, eq)] = kv.Substring(eq + 1); }
@@ -700,7 +826,7 @@ namespace NightFox
                 if (!env.ContainsKey("VICTORY_VRAM_BUDGET_MB") && card.Gb > 4) env["VICTORY_VRAM_BUDGET_MB"] = ((int)((card.Gb - 2.5) * 1024)).ToString();
             }
             env["VICTORY_LAUNCHER_KEYS"] = "1";
-            if (!File.Exists(ControlSet.FilePath)) ControlSet.Load().Save();
+            if (writeControls && !File.Exists(ControlSet.FilePath)) ControlSet.Load().Save();
             env["VICTORY_CONTROLS_FILE"] = ControlSet.FilePath;
             if (CacheDir(s).Length > 0) env["VICTORY_CACHE_DIR"] = CacheDir(s);
             string fps = s.Get("fps", "title");
@@ -725,6 +851,9 @@ namespace NightFox
                 else if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
                 env[name.ToUpperInvariant()] = line.Substring(eq + 1).Trim();
             }
+            // This flag is owned by the managed proxy launcher, not advanced
+            // user switches. It is assigned only after the verified copy exists.
+            env.Remove("VICTORY_MFG_WINMM_PROXY");
             return env;
         }
 
@@ -798,9 +927,7 @@ namespace NightFox
         // 20, 30, 40, 50 for a GeForce RTX card of that series; 0: another card.
         static int RtxSeries(Card card)
         {
-            if (!card.Nvidia) return 0;
-            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(card.Name, @"RTX\s*(\d\d)\d\d");
-            return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+            return card.ConsumerRtxSeries;
         }
 
         // Windows' hardware-accelerated GPU scheduling, which DLSS Frame Generation needs: 1 on, 0 off, -1 not known.
@@ -870,7 +997,14 @@ namespace NightFox
                 // the picture without it was missing.
                 if (series >= 40)
                     notes.Add("Frame Generation is left off: on the tested PC it dropped the game to 14 fps and smeared the interface. It can still be turned on by hand.");
-                picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
+                // Do not undo a user's explicitly saved MFG multiplier.
+                string savedFg = store.Get("framegen", "0");
+                if (card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1" && Settings.IsDlssFg(savedFg))
+                {
+                    picks.Add(new KeyValuePair<string, string>("framegen", savedFg));
+                    notes.Add("Your explicitly enabled experimental MFG multiplier is retained.");
+                }
+                else picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
             }
             else if (card.Nvidia && series >= 20 && Settings.StreamlineDir(store).Length == 0)
                 notes.Add("DLSS is not set up: choose the Streamline folder above, then press this button again.");
@@ -1508,7 +1642,7 @@ namespace NightFox
             switch (key)
             {
                 case "resolution": case "display": case "dlss": return Graphics;
-                case "mfg_unlocker": case "mfg_loader": case "framegen": return FrameGeneration;
+                case "mfg_unlocker": case "mfg_loader": case "mfg_game_unlock": case "framegen": return FrameGeneration;
                 case "fps": case "vram": case "textures": case "water": case "ambient": return Performance;
                 default: return System;
             }
@@ -1523,6 +1657,7 @@ namespace NightFox
                 case "dlss": return "Upscale a smaller render on NVIDIA RTX.";
                 case "mfg_unlocker": return "Optional third-party mod for GeForce RTX 20/30.";
                 case "mfg_loader": return "Choose the WinMM proxy or the previous direct loader.";
+                case "mfg_game_unlock": return "Prepare the mod's game-facing FG compatibility switch before launch.";
                 case "framegen": return "Select DLSS MFG, FSR 3 or Lossless Scaling.";
                 case "fps": return "Base rendering rate, before generated frames.";
                 case "vram": return "Video memory budget.";
@@ -1583,7 +1718,7 @@ namespace NightFox
                 Controls.Add(page);
             }
             // Render in a deliberate order, independent of the inherited array.
-            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "mfg_loader", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
+            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "mfg_loader", "mfg_game_unlock", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
             HashSet<string> added = new HashSet<string>();
             foreach (string key in order)
                 foreach (Opt o in options)
@@ -1613,6 +1748,12 @@ namespace NightFox
             pages[section].BringToFront();
         }
 
+        public bool CanChoose(string key)
+        {
+            ComboBox c;
+            return boxes.TryGetValue(key, out c) && c.Enabled;
+        }
+
         public bool HasOpenDropdown()
         {
             foreach (ComboBox c in boxes.Values) if (c.DroppedDown) return true;
@@ -1633,6 +1774,7 @@ namespace NightFox
             boxes["dlss"].Enabled = dlss;
             boxes["mfg_unlocker"].Enabled = card.LegacyRtx;
             boxes["mfg_loader"].Enabled = card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1";
+            boxes["mfg_game_unlock"].Enabled = boxes["mfg_loader"].Enabled && store.Get("mfg_loader", "winmm") == "winmm";
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
@@ -1681,22 +1823,53 @@ namespace NightFox
             ComboBox c = (ComboBox)sender;
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
-            string choice = o.Values[c.SelectedIndex];
-            bool legacyFg = card.LegacyRtx && o.Key == "framegen" && Settings.IsDlssFg(choice);
-            if (legacyFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
+            ApplyChoice(o.Key, o.Values[c.SelectedIndex]);
+        }
+
+        // All frontends use the same validated option path, including confirmation
+        // for the third-party mod. No independent web UI setting semantics.
+        public bool ApplyChoice(string key, string choice)
+        {
+            Opt o = Array.Find(options, delegate(Opt item) { return item.Key == key; });
+            if (o == null || Array.IndexOf(o.Values, choice) < 0 || !boxes[key].Enabled)
+                return false;
+            bool dlssFg = o.Key == "framegen" && Settings.IsDlssFg(choice);
+            bool legacyFg = card.LegacyRtx && dlssFg;
+            if (dlssFg && (!Settings.DlssUsable(store, card) || store.Get("dlss", "balanced") == "off"))
             {
-                MessageBox.Show(this, "Set the Streamline folder and enable DLSS before selecting MFG Frame Generation.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Wähle den Streamline-Ordner und aktiviere DLSS vor der DLSS Frame Generation.", "NightFox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Fill();
-                return;
+                return false;
             }
             if (legacyFg && store.Get("mfg_unlocker", "0") != "1")
             {
-                if (MessageBox.Show(this, "DLSS Frame Generation on RTX 20/30 requires MFG Unlocker, an experimental third-party mod. Download it from its author's GitHub release on the next Play? NVIDIA does not support this.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                if (MessageBox.Show(this, "DLSS Frame Generation auf RTX 20/30 benötigt den experimentellen MFG Unlocker. Verifizierte Mod beim nächsten Start laden? Im WinMM-Modus wird die Spiel-FG-Kompatibilität vorbereitet; das Spiel kann dadurch eine RTX-4090-Kennung sehen. NVIDIA unterstützt dies nicht.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 {
                     Fill();
-                    return;
+                return false;
                 }
                 store.Set("mfg_unlocker", "1");
+            }
+            // Enabling the unlocker directly is also an explicit opt-in, not
+            // merely selecting the multiplier. Do not consent on the user's behalf.
+            if (o.Key == "mfg_unlocker" && choice == "1" && store.Get("mfg_unlocker", "0") != "1")
+            {
+                if (MessageBox.Show(this, "Experimentellen MFG Unlocker aktivieren? NightFox lädt die verifizierte Mod beim Start, aktiviert bei Bedarf DLSS Balanced und wählt 2x, wenn kein DLSS-FG-Modus eingestellt ist. Der WinMM-Kompatibilitätsschalter kann dem Spiel eine RTX-4090-Kennung zeigen. Das ändert die echte GPU nicht. NVIDIA unterstützt diese Mod nicht.", "MFG Unlocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    Fill();
+                    return false;
+                }
+                Settings.ConfigureMfgProfile(store, card, false);
+            }
+            if (o.Key == "dlss" && choice == "off" && Settings.IsDlssFg(store.Get("framegen", "0")))
+            {
+                if (MessageBox.Show(this, "DLSS ausschalten und den gewählten DLSS-Frame-Generation-Modus auf Aus setzen?", "NightFox",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    Fill();
+                    return false;
+                }
+                store.Set("framegen", "0");
             }
             store.Set(o.Key, choice);
             if (o.Key == "mfg_unlocker" && choice == "0")
@@ -1710,61 +1883,177 @@ namespace NightFox
             store.Save();
             Fill();
             if (Changed != null) Changed(o);
+            return true;
         }
     }
 
-    class LoadingForm : ScaledForm
+    // Shared Windows animation preference for both startup and preparation.
+    static class MotionPreference
     {
-        readonly Label stage, detail;
-        readonly ProgressBar bar;
-        readonly Button skip;
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+        public static bool Enabled
+        {
+            get
+            {
+                try { int value; return !SystemParametersInfo(0x1042, 0, out value, 0) || value != 0; }
+                catch (Exception) { return true; }
+            }
+        }
+    }
+
+    // Brand-colored determinate progress, with an animated segment only when
+    // the total is unknown. The number never pretends to be a time estimate.
+    class LaunchProgress : Control
+    {
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly bool motion = MotionPreference.Enabled;
+        bool released;
+        int completed = -1, total;
+        public LaunchProgress()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Back;
+            AccessibleName = "Preparation progress";
+            timer.Interval = 33;
+            timer.Tick += delegate { Invalidate(); };
+            VisibleChanged += delegate { UpdateTimer(); };
+        }
+
+        public void SetProgress(int done, int count)
+        {
+            total = Math.Max(0, count);
+            completed = done < 0 || total == 0 ? -1 : Math.Min(done, total);
+            AccessibleDescription = completed < 0 ? "Progress not yet measurable" : completed + " of " + total;
+            UpdateTimer();
+            Invalidate();
+        }
+
+        void UpdateTimer()
+        {
+            if (released) return;
+            if (Visible && motion && completed < 0) timer.Start(); else timer.Stop();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = ClientSize.Width, h = Math.Max(2, Math.Min(ClientSize.Height, LayoutUnits.Px(10)));
+            if (w < 2 || ClientSize.Height < 2) return;
+            Rectangle area = new Rectangle(0, (ClientSize.Height - h) / 2, w - 1, h - 1);
+            using (GraphicsPath track = Theme.Rounded(area, 5))
+            using (SolidBrush bg = new SolidBrush(Theme.Panel))
+            {
+                g.FillPath(bg, track);
+                int filled = completed < 0 ? Math.Max(2, w / 4) : (int)((long)w * completed / Math.Max(1, total));
+                if (filled <= 0) return;
+                int x = completed >= 0 ? 0 : motion ? (int)((w - filled) * (.5 - .5 * Math.Cos(clock.Elapsed.TotalSeconds * 2.8))) : (w - filled) / 2;
+                GraphicsState saved = g.Save();
+                g.SetClip(track);
+                Rectangle part = new Rectangle(x, area.Y, filled, h);
+                using (LinearGradientBrush gradient = new LinearGradientBrush(part, Color.FromArgb(95, 98, 221), Theme.Accent, LinearGradientMode.Horizontal))
+                    g.FillRectangle(gradient, part);
+                g.Restore(saved);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !released) { released = true; timer.Stop(); timer.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+
+    class LoadingForm : ResponsiveForm
+    {
+        readonly Label stage, count;
+        readonly TextBox detail;
+        readonly LaunchProgress bar;
+        readonly Button skip, cancel;
+        bool cancellationSent;
         public event Action Cancelled, Skipped;
 
         public LoadingForm()
         {
-            Text = "NightFox";
+            Text = "NightFox - Spielstart";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Back;
-            AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(560, 236);
-            PictureBox mark = Theme.Mark(42); mark.Location = new Point(24, 14);
-            Label head = Theme.Label("NightFox  /  Getting ready", Theme.Head, Theme.Text);
-            head.Location = new Point(76, 15);
-            Controls.Add(mark);
-            stage = Theme.Label("", Theme.Body, Theme.Text);
-            stage.Location = new Point(26, 66);
-            bar = new ProgressBar();
-            bar.Location = new Point(26, 94); bar.Size = new Size(508, 14);
-            bar.Style = ProgressBarStyle.Marquee; bar.MarqueeAnimationSpeed = 25;
-            detail = new Label();
-            detail.Font = Theme.Small; detail.ForeColor = Theme.Dim;
-            detail.Location = new Point(26, 114); detail.Size = new Size(508, 66);
-            Button cancel = Theme.Button("Cancel", false);
-            cancel.Location = new Point(444, 186); cancel.Width = 90;
-            cancel.Click += delegate { if (Cancelled != null) Cancelled(); };
-            skip = Theme.Button("Skip: compile while playing", false);
-            skip.Location = new Point(236, 186); skip.Width = 198;
-            skip.Visible = false;
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill; root.Padding = LayoutUnits.Pad(18);
+            root.ColumnCount = 1; root.RowCount = 6;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (int height in new int[] { 70, 32, 24, 23 })
+                root.RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(height)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, LayoutUnits.Px(54)));
+            Controls.Add(root);
+
+            Panel header = new Panel(); header.Dock = DockStyle.Fill;
+            PictureBox mark = Theme.Mark(LayoutUnits.Px(51));
+            mark.Location = new Point(LayoutUnits.Px(3), LayoutUnits.Px(5));
+            Label name = LayoutUnits.Text("NightFox", Theme.Head, Theme.Text, 32);
+            Label caption = LayoutUnits.Text("RUNTIME  /  SPIELSTART", Theme.Small, Theme.Accent, 24);
+            name.Location = new Point(LayoutUnits.Px(66), 0);
+            caption.Location = new Point(LayoutUnits.Px(68), LayoutUnits.Px(35));
+            header.Controls.AddRange(new Control[] { mark, name, caption });
+            header.Resize += delegate { name.Width = caption.Width = Math.Max(1, header.Width - LayoutUnits.Px(76)); };
+            root.Controls.Add(header, 0, 0);
+
+            stage = LayoutUnits.Text("Vorbereitung ...", Theme.Strong, Theme.Text, 32);
+            stage.Dock = DockStyle.Fill; stage.AutoEllipsis = true;
+            root.Controls.Add(stage, 0, 1);
+            bar = new LaunchProgress(); bar.Dock = DockStyle.Fill;
+            root.Controls.Add(bar, 0, 2);
+            count = LayoutUnits.Text("Initialisierung", Theme.Small, Theme.Dim, 23);
+            count.Dock = DockStyle.Fill;
+            root.Controls.Add(count, 0, 3);
+
+            // Full status is selectable and scrollable instead of being clipped
+            // inside a fixed-height label.
+            detail = LayoutUnits.Field(true);
+            detail.Dock = DockStyle.Fill; detail.ReadOnly = true; detail.ScrollBars = ScrollBars.Vertical;
+            detail.Font = Theme.Small; detail.AccessibleName = "Preparation details";
+            root.Controls.Add(detail, 0, 4);
+
+            TableLayoutPanel footer = new TableLayoutPanel();
+            footer.Dock = DockStyle.Fill; footer.ColumnCount = 2; footer.RowCount = 1;
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LayoutUnits.Px(132)));
+            footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            skip = LayoutUnits.Button("Pipelines im Spiel kompilieren", false, 40);
+            skip.Dock = DockStyle.Fill; skip.Visible = false;
             skip.Click += delegate { skip.Enabled = false; if (Skipped != null) Skipped(); };
-            Controls.AddRange(new Control[] { head, stage, bar, detail, skip, cancel });
+            cancel = LayoutUnits.Button("Abbrechen", false, 40);
+            cancel.Dock = DockStyle.Fill;
+            cancel.Click += delegate
+            {
+                if (cancellationSent) return;
+                cancellationSent = true; cancel.Enabled = false; skip.Enabled = false;
+                stage.Text = "Abbruch läuft ..."; count.Text = "Vorgang wird beendet";
+                if (Cancelled != null) Cancelled();
+            };
+            footer.Controls.Add(skip, 0, 0); footer.Controls.Add(cancel, 1, 0);
+            root.Controls.Add(footer, 0, 5);
+            PreferredWindow(620, 365, 470, 320);
+            bar.SetProgress(-1, 0);
         }
 
-        // done < 0 or total <= 0: no known end (the bar runs to and fro).
-        // The pipelines can be left to the run (it compiles what is missing while playing).
-        public void CanSkip(bool can) { skip.Visible = can; skip.Enabled = can; }
+        public void CanSkip(bool can) { skip.Visible = can && !cancellationSent; skip.Enabled = can && !cancellationSent; }
 
         public void Show_(string stageText, string detailText, int done, int total)
         {
+            if (cancellationSent) return;
             stage.Text = stageText;
-            detail.Text = detailText;
-            if (total > 0 && done >= 0)
-            {
-                bar.Style = ProgressBarStyle.Continuous;
-                bar.Maximum = total; bar.Value = Math.Min(done, total);
-            }
-            else bar.Style = ProgressBarStyle.Marquee;
+            if (detail.Text != detailText) detail.Text = detailText;
+            bar.SetProgress(done, total);
+            count.Text = total > 0 && done >= 0
+                ? Math.Min(done, total) + " / " + total + "  ·  " + (int)(100L * Math.Min(done, total) / total) + "%"
+                : "Wird vorbereitet ...";
         }
     }
 
@@ -2092,9 +2381,122 @@ namespace NightFox
     // The community WinMM installation is deliberately isolated from the
     // normal executable directory. Only a selected MFG gameplay run uses it.
     // The mod is downloaded/verified by the existing get-mfg command.
+    // Machine-readable interpretation of the existing strict engine report.
+    // A successful exit alone is not enough to present an affirmative UI result.
+    sealed class MfgProbeReport
+    {
+        public int Requested { get; private set; }
+        public int Accepted { get; private set; }
+        public long Matched { get; private set; }
+        public uint Status { get; private set; }
+        public bool Evidence { get { return Requested >= 2 && Requested <= 6 && Requested == Accepted && Matched >= 30 && Status == 0; } }
+
+        public static MfgProbeReport Parse(string log)
+        {
+            MatchCollection matches = Regex.Matches(log ?? "",
+                @"^MFG verification: requested (\d+)x, accepted (\d+)x, (\d+) presents reported exactly (\d+) frames with status 0; final status 0x([0-9a-fA-F]+); minimum 30 matching samples\r?$",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            if (matches.Count == 0) return null;
+            Match m = matches[matches.Count - 1];
+            int requested, accepted, exactly;
+            long matched;
+            uint status;
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out requested) ||
+                !int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out accepted) ||
+                !long.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out matched) ||
+                !int.TryParse(m.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out exactly) ||
+                !uint.TryParse(m.Groups[5].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out status) ||
+                exactly != requested) return null;
+            return new MfgProbeReport { Requested = requested, Accepted = accepted, Matched = matched, Status = status };
+        }
+    }
+
+    // Observations from the most recent bounded gameplay log excerpt, not
+    // the requested settings or the synthetic MFG probe. No FPS estimate.
+    sealed class GameGraphicsReport
+    {
+        public long? DlssEvaluations { get; private set; }
+        public long? FgPresents { get; private set; }
+        public long? FgShown { get; private set; }
+        public int? RequestedOutput { get; private set; }
+        public string Status { get; private set; }
+        public bool MoreFramesObserved { get; private set; }
+
+        public static GameGraphicsReport Parse(string log)
+        {
+            var report = new GameGraphicsReport();
+            log = log ?? "";
+            MatchCollection dlss = Regex.Matches(log, @"DLSS per frame:[^\r\n]*\((\d+) by DLSS so far\)", RegexOptions.CultureInvariant);
+            long count;
+            if (dlss.Count > 0 && long.TryParse(dlss[dlss.Count - 1].Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out count))
+                report.DlssEvaluations = count;
+            MatchCollection fg = Regex.Matches(log, @"DLSS Frame Generation: (\d+) presents with it on, \d+ off, (\d+) frames shown by it \(status 0x([0-9a-fA-F]+), (\d+) generated a frame asked\)[^\r\n]*", RegexOptions.CultureInvariant);
+            if (fg.Count > 0)
+            {
+                Match last = fg[fg.Count - 1];
+                long on, shown; uint status; int generated;
+                if (long.TryParse(last.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out on) &&
+                    long.TryParse(last.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out shown) &&
+                    uint.TryParse(last.Groups[3].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out status) &&
+                    int.TryParse(last.Groups[4].Value, NumberStyles.None, CultureInfo.InvariantCulture, out generated) && generated >= 0 && generated <= 5)
+                {
+                    report.FgPresents = on; report.FgShown = shown;
+                    report.RequestedOutput = generated + 1;
+                    report.Status = "0x" + status.ToString("x", CultureInfo.InvariantCulture);
+                    report.MoreFramesObserved = status == 0 && on > 0 && shown > on && !last.Value.Contains("not running");
+                }
+            }
+            return report;
+        }
+    }
+
     static class MfgProxy
     {
-        const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
+        public const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
+        public static readonly string CachedDll = Path.Combine(Store.Dir, "mfg-unlocker", "v1.7.2", "MFGUnlocker.dll");
+
+        public static bool Installed()
+        {
+            try { return File.Exists(CachedDll) && string.Equals(Sha256(CachedDll), Digest, StringComparison.OrdinalIgnoreCase); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        // A managed cache is not allowed to redirect writes outside its root.
+        internal static void RejectLink(string path)
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Refusing reparse point in managed MFG runtime: " + path);
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+
+        internal static void CheckRuntimeDirectory(string dir, string engineName, bool agility)
+        {
+            RejectLink(dir);
+            if (!Directory.Exists(dir)) return;
+            foreach (string file in Directory.GetFiles(dir))
+            {
+                RejectLink(file);
+                string name = Path.GetFileName(file);
+                string ext = Path.GetExtension(file);
+                if (string.Equals(name, engineName, StringComparison.OrdinalIgnoreCase) && !agility) continue;
+                if (!agility && string.Equals(name, "winmm.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                if (agility && (string.Equals(name, "D3D12Core.dll", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "d3d12SDKLayers.dll", StringComparison.OrdinalIgnoreCase))) continue;
+                if (string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".asi", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".ocx", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Unexpected executable file in managed MFG runtime: " + file);
+            }
+            if (!agility)
+            {
+                string sdk = Path.Combine(dir, "D3D12");
+                CheckRuntimeDirectory(sdk, engineName, true);
+            }
+        }
         public static readonly string Root = Path.Combine(Store.Dir, "mfg-proxy", "v1.7.2");
 
         public static bool Use(Store store, Dictionary<string, string> env)
@@ -2113,6 +2515,7 @@ namespace NightFox
         // Publish only a fully copied and verified file on the same volume.
         public static void CopyVerified(string source, string destination, string expected)
         {
+            RejectLink(destination);
             if (File.Exists(destination))
             {
                 if (!string.Equals(Sha256(destination), expected, StringComparison.OrdinalIgnoreCase))
@@ -2130,9 +2533,104 @@ namespace NightFox
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        static extern bool WritePrivateProfileStringW(string section, string key, string value, string file);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetPrivateProfileIntW(string section, string key, int fallback, string file);
+
+        // Update only the documented key, preserving unrelated UI settings.
+        // Work on a private temporary copy and atomically replace the pathname;
+        // never modify an unrelated hard-linked file in place.
+        internal static void WriteGameUnlock(string dir, bool enabled)
+        {
+            RejectLink(dir);
+            string ini = Path.Combine(dir, "RTX40MFG-UI.ini");
+            RejectLink(ini);
+            string temporary = Path.Combine(dir, ".nightfox-" + Guid.NewGuid().ToString("N") + ".ini");
+            try
+            {
+                if (File.Exists(ini))
+                {
+                    if (new FileInfo(ini).Length > 262144) throw new IOException("Unexpectedly large MFG UI settings file.");
+                    File.Copy(ini, temporary, false);
+                }
+                else File.WriteAllText(temporary, "", Encoding.Unicode);
+                if (!WritePrivateProfileStringW("Compatibility", "GpuNameOverride", enabled ? "1" : "0", temporary) ||
+                    GetPrivateProfileIntW("Compatibility", "GpuNameOverride", -1, temporary) != (enabled ? 1u : 0u))
+                    throw new IOException("MFG Game FG option could not be saved.");
+                WritePrivateProfileStringW(null, null, null, temporary);
+                RejectLink(ini);
+                if (File.Exists(ini)) File.Replace(temporary, ini, null);
+                else File.Move(temporary, ini);
+                WritePrivateProfileStringW(null, null, null, ini);
+                if (GetPrivateProfileIntW("Compatibility", "GpuNameOverride", -1, ini) != (enabled ? 1u : 0u))
+                    throw new IOException("MFG Game FG option could not be verified.");
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        // Use the mod's v1.7.2 documented config-path transport. Our private
+        // JSON is regenerated each launch; the mod's ordinary config is not
+        // replaced. Follow game prevents stale fixed/Dynamic selections.
+        internal static string WriteControl(string dir, int multiplier, bool compatibility, bool proxy)
+        {
+            if (multiplier < 2 || multiplier > 6) throw new ArgumentOutOfRangeException("multiplier");
+            RejectLink(dir);
+            if (proxy) WriteGameUnlock(dir, compatibility);
+            string config = Path.Combine(dir, "nightfox-mfg-control.json");
+            RejectLink(config);
+            Store.WriteSettingsAtomic(config, new string[] {
+                "{\"followGame\":true,\"mode\":\"follow\",\"multiplier\":" + multiplier.ToString(CultureInfo.InvariantCulture) +
+                ",\"xemfgStandalone\":0,\"generatedOnlyDebug\":false}"
+            });
+            return config;
+        }
+
+        // Shared by real gameplay and the strict synthetic test. Do not write
+        // compatibility INIs beside ordinary engines, games or system DLLs.
+        public static void ConfigureLaunch(Store store, Card card, Dictionary<string, string> env, string engine, bool proxy, string logFile)
+        {
+            if (!Settings.NeedsMfg(env) || !card.LegacyRtx || store.Get("mfg_unlocker", "0") != "1")
+                throw new InvalidOperationException("MFG configuration requires the explicitly enabled legacy RTX profile.");
+            foreach (string name in new string[] { "nightfox-engine", "nightfox-engine-diag" })
+            {
+                Process[] processes = Process.GetProcessesByName(name);
+                try { if (processes.Length != 0) throw new IOException("Close the other NightFox engine before preparing MFG settings."); }
+                finally { foreach (Process p in processes) p.Dispose(); }
+            }
+            string text;
+            int multiplier = 2;
+            if (env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out text) &&
+                (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out multiplier) || multiplier < 2 || multiplier > 6))
+                throw new IOException("Invalid MFG multiplier.");
+            RejectLink(Store.Dir);
+            RejectLink(Path.Combine(Store.Dir, "mfg-proxy"));
+            RejectLink(Root);
+            string dir = proxy ? Path.GetDirectoryName(engine) : Path.Combine(Root, "direct-control");
+            if (proxy && !string.Equals(Path.GetDirectoryName(dir), Root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("MFG settings target is outside the managed WinMM runtime.");
+            RejectLink(dir);
+            Directory.CreateDirectory(dir);
+            bool unlock = proxy && Settings.GameFgUnlock(store, card);
+            string config = WriteControl(dir, multiplier, unlock, proxy);
+            env["RTX_MFG_CONFIG_PATH"] = config;
+            string statusPath = Path.Combine(dir, "nightfox-mfg-status.json");
+            RejectLink(statusPath);
+            env["RTX_MFG_STATUS_PATH"] = statusPath;
+            File.AppendAllText(logFile, "\r\nNightFox MFG prelaunch: Follow game; " + multiplier + "x; " +
+                (proxy ? "WinMM Game FG option: " + (unlock ? "Unlock" : "Off") : "Direct (no GPU-name override managed)") +
+                "\r\nControl: " + config + "\r\n");
+        }
+
         public static string Prepare(string engine, string originalDirectory)
         {
-            string dll = Path.Combine(Store.Dir, "mfg-unlocker", "v1.7.2", "MFGUnlocker.dll");
+            string dll = CachedDll;
+            RejectLink(Store.Dir);
+            RejectLink(Path.Combine(Store.Dir, "mfg-proxy"));
+            RejectLink(Root);
+            RejectLink(Path.Combine(Store.Dir, "mfg-unlocker"));
+            RejectLink(Path.GetDirectoryName(dll));
+            RejectLink(dll);
             if (!File.Exists(dll) || !string.Equals(Sha256(dll), Digest, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Verified MFG Unlocker is missing or changed; run get-mfg again.");
             string engineHash = Sha256(engine);
@@ -2151,6 +2649,7 @@ namespace NightFox
             using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
                 key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", "");
             string dir = Path.Combine(Root, key.Substring(0, 32));
+            CheckRuntimeDirectory(dir, Path.GetFileName(engine), false);
             Directory.CreateDirectory(dir);
             string target = Path.Combine(dir, Path.GetFileName(engine));
             CopyVerified(engine, target, engineHash);
@@ -2158,15 +2657,17 @@ namespace NightFox
             {
                 if (hashes[i].Length == 0) continue;
                 string dest = Path.Combine(dir, "D3D12");
+                RejectLink(dest);
                 Directory.CreateDirectory(dest);
                 CopyVerified(Path.Combine(d3d12, names[i]), Path.Combine(dest, names[i]), hashes[i]);
             }
             CopyVerified(dll, Path.Combine(dir, "winmm.dll"), Digest);
+            CheckRuntimeDirectory(dir, Path.GetFileName(engine), false);
             return target;
         }
     }
 
-    class MainForm : ResponsiveForm
+    partial class MainForm : ResponsiveForm
     {
         readonly Store store = Store.Load();
         readonly Card card = Card.Detect();
@@ -2183,8 +2684,7 @@ namespace NightFox
         LoadingForm loading;
         MenuForm menu;
         Process game;          // the running title
-        Process tool;          // a preparing tool
-        volatile bool cancelled;
+        volatile bool cancelled, skipWarm;
         StreamWriter log;
         string logPath = "";
         IntPtr window = IntPtr.Zero;
@@ -2194,6 +2694,7 @@ namespace NightFox
 
         readonly bool playAtOnce;
         readonly bool prepareOnly;
+        readonly bool nativeOnly;
 
         // Arguments: --game <folder or executable> sets the game folder; --play starts at once
         // with the saved settings (for a shortcut that skips this window); --prepare translates the
@@ -2203,7 +2704,8 @@ namespace NightFox
         {
             for (int n = 0; n < args.Length; n++)
             {
-                if (args[n] == "--play") playAtOnce = true;
+                if (args[n] == "--native") nativeOnly = true;
+                else if (args[n] == "--play") playAtOnce = true;
                 else if (args[n] == "--prepare") { playAtOnce = true; prepareOnly = true; }
                 else if (args[n] == "--game" && n + 1 < args.Length)
                 {
@@ -2218,6 +2720,10 @@ namespace NightFox
             StartPosition = FormStartPosition.CenterScreen;
             string gpu = string.IsNullOrEmpty(card.Name) ? "GPU not detected" : card.Name + (card.Gb > 0 ? string.Format("  |  {0:0.#} GB VRAM", card.Gb) : "");
             shell = new LauncherShell("NightFox", gpu + "  |  " + Application.ProductVersion, false);
+#if NIGHTFOX_WEBVIEW
+            // Never show the native recovery UI on an ordinary desktop start.
+            shell.Visible = nativeOnly || playAtOnce;
+#endif
             Controls.Add(shell);
 
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
@@ -2240,6 +2746,9 @@ namespace NightFox
 
             panel = new OptionsPanel(store, card, false);
             panel.Refreshed += RefreshOverview;
+#if NIGHTFOX_WEBVIEW
+            panel.Refreshed += PublishModern;
+#endif
 
             advancedPage = new LauncherPage();
             advancedPage.Heading("Advanced", "Optional engine switches for experienced users. Leave empty to use NightFox defaults.");
@@ -2290,6 +2799,9 @@ namespace NightFox
             status.BorderStyle = BorderStyle.None; status.BackColor = footer.BackColor; status.ForeColor = Theme.Dim; status.Font = Theme.Small;
             status.AccessibleName = "Launcher status and errors";
             status.Text = "Ready. Choose your game and settings, then press Play.";
+#if NIGHTFOX_WEBVIEW
+            status.TextChanged += delegate { PublishModern(); };
+#endif
             Button play = LayoutUnits.Button("Play", true, 48);
             play.Dock = DockStyle.Fill; play.Margin = new Padding(LayoutUnits.Px(10), LayoutUnits.Px(3), 0, LayoutUnits.Px(3));
             play.Click += delegate { Play(); };
@@ -2300,15 +2812,32 @@ namespace NightFox
             SelectPage(Setup);
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
-            Shown += delegate { FirstStart(); };
+            Shown += delegate {
+#if NIGHTFOX_WEBVIEW
+                if (!nativeOnly && !playAtOnce)
+                {
+                    // Let the native animation paint before initialization.
+                    BeginInvoke(new Action(OpenModern));
+                    return;
+                }
+#endif
+                FirstStart();
+            };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+#if NIGHTFOX_WEBVIEW
+                if (cleanerBusy) { e.Cancel = true; status.Text = "Speicherbereinigung zuerst abschließen."; PublishModern(); return; }
+                if (diagnosticBusy) { e.Cancel = true; status.Text = "Cancel the diagnostic before closing NightFox."; return; }
+#endif
                 store.Set("extra", extraBox.Text.Replace("\r", ""));
                 store.Save();
                 if (game != null && !quitting) { e.Cancel = true; Hide(); }
             };
             ShowPaths();
             panel.Fill();
+#if NIGHTFOX_WEBVIEW
+            if (!nativeOnly && !playAtOnce) PrepareStartupSurface();
+#endif
         }
 
         void SelectPage(int index)
@@ -2511,8 +3040,12 @@ namespace NightFox
         void Play()
         {
             if (game != null || loading != null) return;
+#if NIGHTFOX_WEBVIEW
+            if (diagnosticBusy || cleanerBusy) return;
+#endif
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
+            if (store.LastSaveError != null) { status.Text = "Settings could not be saved: " + store.LastSaveError; return; }
             if (!File.Exists(Victory)) { status.Text = "nightfox-engine.exe is not beside this launcher."; return; }
             if (File.Exists(Path.Combine(here, "winmm.dll")))
             {
@@ -2530,6 +3063,18 @@ namespace NightFox
                 return;
             }
             Dictionary<string, string> env = Settings.Environment_(store, card);
+            string fgProblem = prepareOnly ? null : Settings.FrameGenerationProblem(store, card, env);
+            if (!prepareOnly && fgProblem == null && Settings.On(env, "VICTORY_DLSS"))
+            {
+                string missingDlss = Settings.MissingDlssPlugin(env);
+                if (missingDlss != null) fgProblem = "DLSS SDK unvollständig: " + missingDlss;
+            }
+            if (fgProblem != null)
+            {
+                status.Text = fgProblem;
+                MessageBox.Show(this, fgProblem, "NightFox - Frame Generation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (!prepareOnly && Settings.NeedsMfg(env))
             {
                 string missing = Settings.MissingMfgPlugin(env);
@@ -2544,9 +3089,17 @@ namespace NightFox
             env["VICTORY_GAME_DIR"] = Path.GetDirectoryName(exe);
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
             cancelled = false;
+            skipWarm = false;
             loading = new LoadingForm();
-            loading.Skipped += delegate { EndProcess(tool); };
-            loading.Cancelled += delegate { cancelled = true; EndProcess(tool); EndProcess(game); };
+            loading.Skipped += delegate { skipWarm = true; };
+            loading.Cancelled += delegate
+            {
+                cancelled = true;
+                // The worker observes cancellation even before its next tool
+                // starts. Only the already-started game needs a separate stop.
+                Process running = game;
+                if (running != null) ThreadPool.QueueUserWorkItem(delegate { EndProcess(running); });
+            };
             loading.Show();
             Hide();
             Thread t = new Thread(delegate() { Prepare(exe, console, env, fetchD3d12); });
@@ -2574,16 +3127,19 @@ namespace NightFox
                 if (fetchD3d12)
                 {
                     Stage("Fetching Microsoft's Direct3D 12 runtime", "Windows 10 needs it: about 20 MB from nuget.org, once.", -1, 0);
-                    int got = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { });
+                    int got = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { }, null, 240000, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0 || D3d12Check.Missing(here)) { Ui(delegate { BackToLauncher("Microsoft's Direct3D 12 runtime could not be fetched (see get-d3d12.log under Logs)."); }); return; }
                 }
                 if (!prepareOnly && Settings.NeedsMfg(env))
                 {
                     Stage("Checking MFG Unlocker", "Optional third-party mod from GitHub; download once, SHA-256 checked.", -1, 0);
-                    int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { });
+                    int got = RunTool("get-mfg", env, Path.Combine(Store.LogDir, "get-mfg.log"), delegate(string line) { }, null, 360000, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
+#if NIGHTFOX_WEBVIEW
+                    Ui(delegate { RememberVerifiedCache(true); });
+#endif
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                 toolEnv.Remove("VICTORY_MFG_WINMM_PROXY");
@@ -2615,7 +3171,7 @@ namespace NightFox
                         if (!m.Success) return;
                         last = int.Parse(m.Groups[1].Value);
                         Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of NightFox and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
-                    });
+                    }, null, 0, delegate { return cancelled; });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (code != 0) { Ui(delegate { BackToLauncher("The shaders could not be translated (see prepare.log under Logs). Is the game folder right?"); }); return; }
                     File.WriteAllText(stampFile, stamp);
@@ -2624,8 +3180,8 @@ namespace NightFox
                 began = DateTime.Now;
                 Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of NightFox or of the graphics driver.", -1, 0);
                 int known = -1;
-                Ui(delegate { if (loading != null) loading.CanSkip(true); });
-                RunTool("warm", toolEnv, prepLog, delegate(string line)
+                Ui(delegate { if (loading != null) loading.CanSkip(!prepareOnly); });
+                int warmCode = RunTool("warm", toolEnv, prepLog, delegate(string line)
                 {
                     Match k = Regex.Match(line, @"^(\d+) pipelines known");
                     if (k.Success) known = int.Parse(k.Groups[1].Value);
@@ -2637,12 +3193,18 @@ namespace NightFox
                     string rest = left >= 90 ? string.Format("about {0:0} minutes left", left / 60) : string.Format("about {0:0} s left", left);
                     string slow = left >= 600 ? " The graphics driver is compiling them anew (after an update, or the first time from this folder). Skip starts the game now; they are then compiled as scenes need them, with a slow picture at first." : "";
                     Stage("Compiling pipelines", string.Format("{0:N0} of {1:N0}, {2}.", done, all, rest) + slow, done, all);
-                });
+                }, null, 0, delegate { return cancelled || skipWarm; });
                 Ui(delegate { if (loading != null) loading.CanSkip(false); });
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                if (warmCode != 0)
+                    File.AppendAllText(prepLog, "\r\n# Pipeline preparation " + (skipWarm ? "skipped by user" : "ended with code " + warmCode) + ".\r\n");
                 if (prepareOnly)
                 {
-                    Ui(delegate { if (loading != null) { loading.Close(); loading = null; } Application.Exit(); });
+                    Ui(delegate {
+                        if (loading != null) { loading.Close(); loading = null; }
+                        Environment.ExitCode = warmCode == 0 ? 0 : 1;
+                        Application.Exit();
+                    });
                     return;
                 }
                 Stage("Starting the title", known == 0
@@ -2654,12 +3216,19 @@ namespace NightFox
                 // runs from the proxy directory. Retain the original working
                 // directory for existing config files and relative user paths.
                 launchEnv.Remove("VICTORY_MFG_WINMM_PROXY");
-                if (MfgProxy.Use(store, launchEnv))
+                bool proxy = MfgProxy.Use(store, launchEnv);
+                if (proxy)
                 {
                     Stage("Preparing WinMM MFG proxy", "Verifying the optional DLL and isolated NightFox engine.", -1, 0);
                     engine = MfgProxy.Prepare(engine, here);
                     launchEnv["VICTORY_MFG_WINMM_PROXY"] = "1";
                     File.AppendAllText(Path.Combine(Store.LogDir, "get-mfg.log"), "\r\nWinMM proxy runtime: " + Path.GetDirectoryName(engine) + "\r\n");
+                }
+                if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                if (Settings.NeedsMfg(launchEnv))
+                {
+                    Stage("MFG-Einstellungen vorbereiten", "Follow game und Spiel-FG-Freigabe werden vor dem Prozessstart gesetzt.", -1, 0);
+                    MfgProxy.ConfigureLaunch(store, card, launchEnv, engine, proxy, Path.Combine(Store.LogDir, "get-mfg.log"));
                 }
                 if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                 Ui(delegate { Start(exe, console, launchEnv, engine); });
@@ -2681,35 +3250,93 @@ namespace NightFox
             // Switches left over in this session do not reach the run.
             List<string> old = new List<string>();
             foreach (System.Collections.DictionaryEntry e in i.EnvironmentVariables)
-                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
+                if (e.Key.ToString().StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("NIGHTFOX_", StringComparison.OrdinalIgnoreCase) || e.Key.ToString().StartsWith("RTX_MFG_", StringComparison.OrdinalIgnoreCase)) old.Add(e.Key.ToString());
             foreach (string k in old) i.EnvironmentVariables.Remove(k);
             foreach (KeyValuePair<string, string> p in env) i.EnvironmentVariables[p.Key] = p.Value;
             return i;
         }
 
-        int RunTool(string arguments, Dictionary<string, string> env, string logFile, Action<string> line)
+        int RunTool(string arguments, Dictionary<string, string> env, string logFile, Action<string> line,
+            string engineOverride = null, int timeoutMilliseconds = 0, Func<bool> stopRequested = null)
         {
+            if (stopRequested != null && stopRequested()) return -2;
             object gate = new object();
             using (StreamWriter w = new StreamWriter(logFile, true, new UTF8Encoding(false)))
             using (Process p = new Process())
             {
                 w.AutoFlush = true;
-                p.StartInfo = Info(Victory, arguments, here, env);
+                p.StartInfo = Info(engineOverride ?? Victory, arguments, here, env);
+                int ended = 0;
+                bool accepting = true, started = false;
+                string outputError = null;
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {
-                    if (e.Data == null) return;
-                    lock (gate) { w.WriteLine(e.Data); }
-                    line(e.Data);
+                    if (e.Data == null) { Interlocked.Increment(ref ended); return; }
+                    lock (gate)
+                    {
+                        if (!accepting) return;
+                        try { w.WriteLine(e.Data); line(e.Data); }
+                        catch (Exception ex) { outputError = ex.Message; }
+                    }
                 };
                 p.OutputDataReceived += on;
                 p.ErrorDataReceived += on;
-                lock (gate) { w.WriteLine("> nightfox-engine.exe " + arguments); }
-                p.Start();
-                tool = p;
-                p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                p.WaitForExit();
-                tool = null;
-                return p.ExitCode;
+                w.WriteLine("> " + (engineOverride ?? Victory) + " " + arguments);
+                try
+                {
+                    if (stopRequested != null && stopRequested()) return -2;
+                    started = p.Start();
+                    if (!started) return -1;
+                    p.BeginOutputReadLine(); p.BeginErrorReadLine();
+                    Stopwatch elapsed = Stopwatch.StartNew();
+                    while (!p.WaitForExit(150))
+                    {
+                        if (stopRequested != null && stopRequested())
+                        {
+                            EndProcess(p);
+                            lock (gate) { w.WriteLine("Operation cancelled."); }
+                            return -2;
+                        }
+                        if (timeoutMilliseconds > 0 && elapsed.ElapsedMilliseconds >= timeoutMilliseconds)
+                        {
+                            EndProcess(p);
+                            lock (gate) { w.WriteLine("Error: process timed out."); }
+                            return -1;
+                        }
+                    }
+                    // Process.WaitForExit() without a timeout also waits for
+                    // redirected pipes, which a child downloader can keep open.
+                    // Give both readers a bounded drain and fail closed if the
+                    // output cannot be fully captured (especially for MFG).
+                    Stopwatch drain = Stopwatch.StartNew();
+                    while (Interlocked.CompareExchange(ref ended, 0, 0) < 2 && drain.ElapsedMilliseconds < 5000)
+                    {
+                        if (stopRequested != null && stopRequested()) return -2;
+                        Thread.Sleep(20);
+                    }
+                    lock (gate)
+                    {
+                        if (outputError != null)
+                            throw new IOException("Unable to capture complete process output: " + outputError);
+                        if (Interlocked.CompareExchange(ref ended, 0, 0) < 2)
+                        {
+                            w.WriteLine("Error: child process output did not close in time.");
+                            return -1;
+                        }
+                    }
+                    return p.ExitCode;
+                }
+                catch
+                {
+                    if (started) EndProcess(p);
+                    throw;
+                }
+                finally
+                {
+                    lock (gate) { accepting = false; }
+                    try { p.CancelOutputRead(); p.CancelErrorRead(); } catch (InvalidOperationException) { }
+                    p.OutputDataReceived -= on; p.ErrorDataReceived -= on;
+                }
             }
         }
 
@@ -2732,14 +3359,12 @@ namespace NightFox
             if (cancelled) { BackToLauncher("Cancelled."); return; }
             try
             {
-                // The last 8 logs are kept.
-                string[] old = Directory.GetFiles(Store.LogDir, "nightfox-*.log");
-                Array.Sort(old, StringComparer.Ordinal);
-                for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); } catch (IOException) { } }
+                // Retain session logs. The explicit scoped cleaner protects
+                // the newest eight and requires confirmation for older files.
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                logPath = Path.Combine(Store.LogDir, "nightfox-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                logPath = Path.Combine(Store.LogDir, "nightfox-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".log");
                 log = new StreamWriter(logPath, false, new UTF8Encoding(false));
                 log.AutoFlush = true;
                 List<string> parts = new List<string>();
@@ -2762,9 +3387,18 @@ namespace NightFox
                 };
                 p2.OutputDataReceived += on;
                 p2.ErrorDataReceived += on;
-                p2.Start();
-                p2.BeginOutputReadLine(); p2.BeginErrorReadLine();
-                game = p2;
+                try
+                {
+                    if (!p2.Start()) throw new IOException("NightFox engine process did not start.");
+                    game = p2;
+                    p2.BeginOutputReadLine(); p2.BeginErrorReadLine();
+                }
+                catch
+                {
+                    if (game == p2) { EndProcess(p2); game = null; }
+                    p2.Dispose();
+                    throw;
+                }
                 SetPriority();
                 window = IntPtr.Zero;
                 watch.Start();
@@ -2794,12 +3428,13 @@ namespace NightFox
         {
             try
             {
-                // The game's output is read to its end first.
-                if (game != null) game.WaitForExit();
+                // Never wait on redirected child pipes on the UI thread.
+                // Inspect only the recent portion of the current log.
                 string found = "";
                 using (FileStream f = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (StreamReader r = new StreamReader(f))
                 {
+                    if (f.Length > 65536) { f.Seek(-65536, SeekOrigin.End); r.ReadLine(); }
                     string line;
                     while ((line = r.ReadLine()) != null)
                         if (line.StartsWith("Error: ", StringComparison.Ordinal)) found = line.Substring(7);

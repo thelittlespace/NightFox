@@ -5,7 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main, feature/nightfox-branding, feature/launcher-redesign, feature/mfg-winmm-proxy]
+    branches: [main, feature/nightfox-branding, feature/launcher-redesign, feature/mfg-winmm-proxy, feature/nightfox-vip-launcher]
 
 permissions:
   contents: read
@@ -28,9 +28,31 @@ jobs:
       - name: MFG launcher and installer regression tests
         shell: powershell
         run: .\scripts\test-mfg.ps1
+      - name: Package publication and rollback regression tests
+        shell: powershell
+        run: .\scripts\test-package-transaction.ps1
+      - name: Scoped storage cleaner regression tests
+        shell: powershell
+        run: .\scripts\test-storage-cleaner.ps1
+      - name: Animated logo pixel regressions
+        shell: powershell
+        run: .\scripts\test-logo-motion.ps1
       - name: Launcher layout and DPI smoke tests
         shell: powershell
         run: .\scripts\test-launcher-layout.ps1
+      - name: Check embedded desktop frontend
+        shell: pwsh
+        run: |
+          node --check launcher/ui/app.js
+          node --check launcher/ui/icons.js
+          node --check launcher/ui/render-state.js
+          node --test tests/desktop-ui.test.js
+      - name: Browser layout and scroll regression (Edge)
+        shell: pwsh
+        run: node tests/desktop-layout-browser.js
+      - name: Compile desktop launcher
+        shell: powershell
+        run: .\scripts\build-launcher.ps1
       # The version and components pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

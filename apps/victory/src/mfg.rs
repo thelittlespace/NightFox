@@ -1,4 +1,4 @@
-//! Optional MFG Unlocker, following VIctory-NVIDIA's get-mfg and early mod loading.
+//! Optional MFG Unlocker, with verified direct loading or managed WinMM proxy adoption.
 //! Source: https://github.com/trustno1-coder/VIctory-NVIDIA (GPL-3.0).
 //! The third-party DLL is never shipped; only an explicit opt-in downloads it.
 

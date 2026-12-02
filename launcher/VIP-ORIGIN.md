@@ -1,0 +1,5 @@
+# NightFox desktop launcher: VIP-Manager lineage
+
+The maintainer explicitly authorized use and adaptation of their VIP-Manager repository for public NightFox on 2026-12-02. The source baseline is the owner's VIP-Manager commit `94d551915ed113dd8a8998035da0a61d1567be3b`. The Nebula/Vice Glass visual contract, icon helper, render-state preservation and pinned WebView2 SDK lock are directly adapted from that revision. The NightFox-specific pages, native message handlers and engine integration replace the multi-runtime application. The selected owner-authored contributions are included in NightFox under the repository's GPL-3.0-or-later terms with permission; third-party software retains its own terms. This is a source-level adaptation, not a second GitHub fork or redistribution of the complete private repository.
+
+Excluded: other runtime catalogs, accounts, credentials, updater signing/release infrastructure, private data and unrelated assets. NightFox remains a fork of Foxhound. No game files or proprietary runtime binaries are checked in.

@@ -347,3 +347,28 @@ Open the mod menu with Backspace, set Follow game to use the launcher's multipli
 The previous direct `upscaler-check --require-mfg` smoke-test path is unchanged. The WinMM alternative needs a Windows run to verify proxy loading and actual output; no RTX hardware validation has yet been performed.
 
 When using WinMM, the third-party DLL is loaded by Windows before the engine's main function, which is different from direct loading. On a PC where this conflicts with the Agility SDK or the mod is not loaded by the normal imports, use the direct method. The copied runtime can be reused with the same engine and SDK, but a new engine build creates a new runtime subdirectory (with new mod settings/logs). The package itself remains free of the third-party DLL.
+
+### NightFox Desktop MFG Control Center
+
+On the `feature/nightfox-vip-launcher` branch, Frame Generation has independent installation verification and a strict GPU test. The test uses the selected loader (WinMM or Direct), effective launch switches and a synthetic 1920x1080 scene, without opening the game. A result is bound to the engine build, effective settings, loader, detected GPU and Streamline file metadata within the current session; changing these makes the result stale. A pass confirms only the probe, not gameplay or real-world FPS. `get-mfg.log` and `mfg-test.log` are available in Diagnose. Cancel stops the diagnostic engine; a downloader already running may complete its verified cache operation. A failed MFG gameplay initialization is reported instead of silently switching to native FG when MFG was explicitly requested. Higher multipliers remain experimental.
+
+### Managed prelaunch profile (NightFox Desktop)
+
+The optional mod remains opt-in. Activating it now selects 2x if no DLSS FG
+mode is saved, and enables DLSS Balanced if DLSS was off. The Control Center
+also offers an explicit recommended WinMM profile. Once enabled, the launcher
+writes the pinned v1.7.2 mod's `[Compatibility] GpuNameOverride` to
+`RTX40MFG-UI.ini` beside the isolated WinMM engine **before** the process starts,
+including after an engine rebuild, and sets a private control JSON through
+`RTX_MFG_CONFIG_PATH` with `followGame: true`. The launcher owns the multiplier
+on each start; previous fixed/Dynamic overrides in its private JSON are reset.
+The ordinary mod JSON and unrelated INI options are not overwritten. Direct
+loading receives Follow game but does not manage an executable-side INI.
+
+The Game FG switch changes the game-facing adapter description/device ID to an
+RTX 4090; it is not DLSS or FG support and may interfere with hardware detection.
+Turn it off in NightFox if the strict test fails with it enabled. Real GPU
+capability, Reflex, driver, device and present validation remain required.
+Explicit MFG requests now fail visibly if Streamline rejects DLSS or FG rather
+than quietly running without them. The real RTX 2070 gameplay and GPU probe
+still need hardware validation. No anti-cheat titles are supported by this mod.

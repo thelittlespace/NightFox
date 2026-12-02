@@ -31,6 +31,7 @@ const ALLOWED_NAMES: &[&str] = &[
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
 const EXCEPTIONS: &[(&str, &str)] = &[
     ("branding/icon.png", "original NightFox launcher icon, generated for this fork; no game data"),
+    ("branding/startup.png", "160-pixel derivative of the same original NightFox mark for local startup animation; no game data"),
     ("branding/nightfox.png", "original NightFox logo, generated for this fork; no game data"),
     ("branding/favicon.ico", "original NightFox Windows and web icon; no game data"),
     (
@@ -157,7 +158,11 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
-    if !allowed {
+    let launcher_ui = matches!(path,
+        "launcher/ui/index.html" | "launcher/ui/nebula.css" | "launcher/ui/nightfox.css"
+        | "launcher/ui/icons.js" | "launcher/ui/render-state.js" | "launcher/ui/app.js"
+        | "launcher/NightFox.exe.config" | "tests/desktop-ui.test.js" | "tests/desktop-layout-browser.js");
+    if !allowed && !launcher_ui {
         problems.push("file type not on the allowlist".to_owned());
     }
     if content.len() > MAX_FILE_SIZE {
@@ -240,6 +245,9 @@ mod tests {
     fn accepts_source() {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
+        assert!(check("launcher/ui/index.html", b"<html></html>").is_empty());
+        assert!(!check("unreviewed.html", b"<html></html>").is_empty());
+        assert!(!check("launcher/ui/index.html", b"MZ\0").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
     }
 

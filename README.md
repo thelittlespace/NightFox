@@ -92,6 +92,22 @@ You need about 30 minutes and 10 GB of free disk space.
 Without the launcher: `cargo build --release --locked -p nightfox-engine`, then `scripts\play-nightfox.ps1 -Exe <your
 copy's folder or .exe>` (see *Run*).
 
+## NightFox desktop launcher
+
+The new single-runtime desktop frontend is adapted from the owner's VIP-Manager Nebula/Vice Glass UI with explicit permission. It embeds its HTML/CSS/JavaScript and uses WebView2 with a strictly local native message bridge; there is no remote web application or runtime catalog. The existing engine controller, profile files and in-game F1 menu remain compatible.
+
+Build on Windows with .NET Framework 4.8, the existing Rust toolchain and the Microsoft Edge WebView2 Evergreen Runtime. The standard build command restores the pinned SDK from NuGet and verifies the three SDK DLLs with SHA-256. Keep the whole package together. `NightFox.exe --native` or `build-launcher.ps1 -NativeOnly -Package` provides the native recovery UI. The desktop edition has seven pages including an MFG Control Center, verified install and strict GPU diagnostic (WinMM or Direct), without starting a game. Results are specific to the tested launch profile and test scene.
+
+```powershell
+git fetch origin
+git switch feature/nightfox-vip-launcher
+git pull --ff-only
+.\scripts\build-launcher.ps1 -Package
+.\target\nightfox-windows-x64\NightFox.exe
+```
+
+See [VIP-Manager provenance](launcher/VIP-ORIGIN.md) and [DLSS / MFG documentation](docs/dlss.md). No VIP-Manager catalog, private release infrastructure or unrelated runtime data is included.
+
 ## NightFox development and migration
 
 - Stable releases come from `main`; feature branches are reviewed separately. `feature/mfg-unlocker` retains the tested installer fix. `feature/nightfox-branding` is stacked on that branch so it can be tested with MFG intact; merge MFG before the branding PR.
