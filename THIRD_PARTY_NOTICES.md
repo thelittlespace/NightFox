@@ -39,3 +39,7 @@ NightFox Manager adapts the GPL-3.0-or-later code of [Leila](https://github.com/
 ## NightFox / VIP Nebula visual lineage
 
 The original NightFox branding and Nebula/Vice design are restored from the existing NightFox VIP launcher branch (`785c821601397c8010642988d0f0c0831c578fe3`), which documents the owner's authorization in `launcher/VIP-ORIGIN.md`. NightFox remains independent; no Mozilla branding or game artwork is included.
+
+## NightFox Nebula Coast
+
+`launcher/manager/src/assets/nightfox-coast.svg` and `coast-palms.svg` adapt the owner's original VIP-Manager `ui/assets/nebula-coast.svg` at commit `94d551915ed113dd8a8998035da0a61d1567be3b` (source blob `45d5517598655e032f221569c5a4249d70913ac3`). The original palm, city and shoreline geometry is retained, with a NightFox sky, fox-and-crescent silhouette and separated parallax layers. This is authorized project-owned artwork under the NightFox GPL-3.0-or-later terms; no game assets or remote imagery are included. See the existing NightFox VIP lineage notice.

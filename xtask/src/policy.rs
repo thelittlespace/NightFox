@@ -157,7 +157,8 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e))
-        || (path.starts_with("launcher/manager/") && ext.as_deref().is_some_and(|e| matches!(e, "ts" | "tsx" | "css" | "html")));
+        || (path.starts_with("launcher/manager/") && ext.as_deref().is_some_and(|e| matches!(e, "ts" | "tsx" | "css" | "html")))
+        || matches!(path, "launcher/manager/src/assets/nightfox-coast.svg" | "launcher/manager/src/assets/coast-palms.svg");
     if !allowed {
         problems.push("file type not on the allowlist".to_owned());
     }

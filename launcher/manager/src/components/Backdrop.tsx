@@ -1,142 +1,132 @@
-// Adapted from tshadofr/Leila, GPL-3.0-or-later.
+// Leila particle/backdrop behavior adapted for NightFox, GPL-3.0-or-later.
+// The original VIP coast is a local vector scene, split into depth layers.
 import { useEffect, useRef } from "react";
+import { approach, canAnimate, pointerUnit } from "../lib/motion";
 
-// Nebula Vice palette: the original NightFox/VIP glass identity.
-const BACKGROUND = "#101024";
-const ACCENT = "#bd9aff";
-const PINK = "#ef91d1";
-const CYAN = "#77dfec";
+type Star = { x: number; y: number; size: number; phase: number; speed: number; color: string };
+const COLORS = ["#bd9aff", "#77dfec", "#ef91d1"] as const;
 
-export function Backdrop() {
+export function Backdrop({ enabled, busy }: { enabled: boolean; busy: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const sky = useRef<HTMLDivElement>(null);
+  const foreground = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+
   useEffect(() => {
-    document.documentElement.dataset.motion = matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : "full";
-  }, []);
-  useEffect(() => {
-    const el = canvas.current,
-      ctx = el?.getContext("2d");
-    if (!el || !ctx || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let width = 0,
-      height = 0,
-      frame = 0,
-      last = 0;
-    let dots: { x: number; y: number; vx: number; vy: number; ox: number; oy: number; r: number; a: number; c: string }[] = [];
-    const mouse = { x: -1000, y: -1000 };
-    const count = 46;
-    const resize = () => {
-      width = el.clientWidth;
-      height = el.clientHeight;
-      const ratio = Math.min(devicePixelRatio, 1.5);
-      el.width = width * ratio;
-      el.height = height * ratio;
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      dots = Array.from({ length: count }, (_, i) => ({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 20,
-        vy: -12 - Math.random() * 18,
-        ox: 0,
-        oy: 0,
-        r: 0.8 + Math.random() * 1.6,
-        a: 0.16 + Math.random() * 0.38,
-        c: i % 5 === 0 ? PINK : i % 3 === 0 ? CYAN : ACCENT,
-      }));
-    };
-    const draw = (now: number) => {
+    const element = root.current, far = sky.current, near = foreground.current, el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!element || !far || !near || !el || !ctx) return;
+    let width = 0, height = 0, frame = 0, last = 0, elapsed = 0;
+    let focused = document.hasFocus();
+    let stars: Star[] = [];
+    let tx = 0, ty = 0, px = 0, py = 0, mouseX = -1, mouseY = -1;
+    const allowed = () => canAnimate(enabled, busy, document.hidden, focused);
+
+    function resetLayers() {
+      far!.style.transform = "";
+      near!.style.transform = "";
+      px = py = tx = ty = 0;
+      mouseX = mouseY = -1;
+      ctx!.clearRect(0, 0, width, height);
+    }
+    function stop() {
+      cancelAnimationFrame(frame);
       frame = 0;
-      if (document.hidden) return;
-      if (now - last < 1000 / 30) {
-        frame = requestAnimationFrame(draw);
-        return;
-      }
-      const delta = last ? Math.min((now - last) / 1000, 0.08) : 0;
+      last = 0;
+      element!.dataset.active = "false";
+      resetLayers();
+    }
+    function draw(now: number) {
+      frame = 0;
+      if (!allowed()) { stop(); return; }
+      if (last && now - last < 1000 / 30) { frame = requestAnimationFrame(draw); return; }
+      const dt = last ? Math.min((now - last) / 1000, 0.08) : 0;
       last = now;
-      ctx.clearRect(0, 0, width, height);
-      if (mouse.x >= 0) {
-        const glow = ctx.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, 210);
-        glow.addColorStop(0, ACCENT + "16");
-        glow.addColorStop(1, ACCENT + "00");
-        ctx.fillStyle = glow;
-        ctx.fillRect(mouse.x - 210, mouse.y - 210, 420, 420);
-      }
-      for (const p of dots) {
-        p.x = (p.x + p.vx * delta + width) % width;
-        p.y = (p.y + p.vy * delta + height) % height;
-        const dx = p.x - mouse.x,
-          dy = p.y - mouse.y,
-          distance = Math.hypot(dx, dy);
-        const reach = distance < 190;
-        const force = reach ? (1 - distance / 190) ** 2 * 64 : 0;
-        const smoothing = 1 - Math.exp(-delta * 12);
-        p.ox += ((distance > 0 ? (dx / distance) * force : 0) - p.ox) * smoothing;
-        p.oy += ((distance > 0 ? (dy / distance) * force : 0) - p.oy) * smoothing;
-        const x = p.x + p.ox,
-          y = p.y + p.oy;
-        ctx.globalAlpha = p.a;
-        ctx.fillStyle = p.c;
-        ctx.beginPath();
-        ctx.arc(x, y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-        if (reach) {
-          ctx.globalAlpha = (1 - distance / 190) * 0.18;
-          ctx.strokeStyle = p.c;
-          ctx.lineWidth = 0.6;
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(mouse.x, mouse.y);
-          ctx.stroke();
+      elapsed += dt;
+      px = approach(px, tx, dt, 6);
+      py = approach(py, ty, dt, 6);
+      // Palms move slightly more than the horizon. Neither layer covers controls.
+      far!.style.transform = "translate3d(" + (px * 5).toFixed(2) + "px," + (py * 3).toFixed(2) + "px,0) scale(1.025)";
+      near!.style.transform = "translate3d(" + (px * 13).toFixed(2) + "px," + (py * 7).toFixed(2) + "px,0) scale(1.04)";
+      ctx!.clearRect(0, 0, width, height);
+      for (const star of stars) {
+        const x = ((star.x + Math.sin(elapsed * .17 + star.phase) * 6 + width) % width);
+        const y = ((star.y - elapsed * star.speed) % height + height) % height;
+        const alpha = .17 + (.5 + .5 * Math.sin(elapsed * .9 + star.phase)) * .34;
+        ctx!.globalAlpha = alpha;
+        ctx!.fillStyle = star.color;
+        ctx!.beginPath(); ctx!.arc(x, y, star.size, 0, Math.PI * 2); ctx!.fill();
+        if (mouseX >= 0) {
+          const distance = Math.hypot(x - mouseX, y - mouseY);
+          if (distance < 105) {
+            ctx!.globalAlpha = (1 - distance / 105) * .12;
+            ctx!.strokeStyle = star.color; ctx!.lineWidth = .65;
+            ctx!.beginPath(); ctx!.moveTo(x, y); ctx!.lineTo(mouseX, mouseY); ctx!.stroke();
+          }
         }
       }
-      ctx.globalAlpha = 1;
+      ctx!.globalAlpha = 1;
       frame = requestAnimationFrame(draw);
-    };
-    const start = () => {
-      cancelAnimationFrame(frame);
-      last = 0;
-      frame = requestAnimationFrame(draw);
-    };
-    const pointer = (e: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      mouse.x = e.clientX - r.left;
-      mouse.y = e.clientY - r.top;
-    };
-    const leave = () => {
-      mouse.x = -1000;
-      mouse.y = -1000;
-    };
-    const observer = new ResizeObserver(() => {
-      resize();
+    }
+    function start() {
+      if (!allowed() || width < 1 || height < 1) { stop(); return; }
+      element!.dataset.active = "true";
+      if (!frame) { last = 0; frame = requestAnimationFrame(draw); }
+    }
+    function resize() {
+      width = Math.max(0, element!.clientWidth);
+      height = Math.max(0, element!.clientHeight);
+      const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+      el!.width = Math.round(width * ratio);
+      el!.height = Math.round(height * ratio);
+      ctx!.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const count = Math.min(42, Math.max(18, Math.floor(width * height / 35000)));
+      stars = Array.from({ length: count }, (_, i) => ({
+        x: Math.random() * width, y: Math.random() * height,
+        size: .6 + Math.random() * 1.05, speed: 5 + Math.random() * 8,
+        phase: Math.random() * Math.PI * 2, color: COLORS[i % COLORS.length],
+      }));
+      elapsed = 0;
       start();
-    });
-    observer.observe(el);
+    }
+    function pointer(event: PointerEvent) {
+      if (!allowed() || event.pointerType === "touch") return;
+      const rect = element!.getBoundingClientRect();
+      mouseX = event.clientX - rect.left; mouseY = event.clientY - rect.top;
+      const target = pointerUnit(mouseX, mouseY, width, height);
+      tx = target.x; ty = target.y;
+    }
+    function leave() { tx = ty = 0; mouseX = mouseY = -1; }
+    function focus() { focused = true; start(); }
+    function blur() { focused = false; stop(); }
+    function visibility() { if (document.hidden) stop(); else { focused = document.hasFocus(); start(); } }
+
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
     window.addEventListener("pointermove", pointer, { passive: true });
-    document.addEventListener("pointerleave", leave);
-    window.addEventListener("blur", leave);
-    document.addEventListener("visibilitychange", start);
-    window.addEventListener("focus", start);
+    document.documentElement.addEventListener("pointerleave", leave);
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", visibility);
     resize();
-    start();
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       observer.disconnect();
       window.removeEventListener("pointermove", pointer);
-      document.removeEventListener("pointerleave", leave);
-      window.removeEventListener("blur", leave);
-      document.removeEventListener("visibilitychange", start);
-      window.removeEventListener("focus", start);
+      document.documentElement.removeEventListener("pointerleave", leave);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", visibility);
     };
-  }, []);
+  }, [enabled, busy]);
+
   return (
-    <div className="cosmos" aria-hidden="true" style={{ background: BACKGROUND }}>
-      <div
-        className="cosmos-light"
-        style={{
-          background: `radial-gradient(ellipse at 0% 12%, ${PINK}20, transparent 52%), radial-gradient(ellipse at 92% 70%, ${CYAN}17, transparent 60%), radial-gradient(ellipse at 72% 0%, #5454cf35, transparent 54%)`,
-        }}
-      />
-      <div className="cosmos-grid" />
-      <div className="cosmos-shade" />
-      <canvas ref={canvas} />
+    <div className="cosmos coast-scene" ref={root} aria-hidden="true" data-active="false">
+      <div className="coast-sky" ref={sky} />
+      <div className="coast-aurora" />
+      <div className="coast-palms" ref={foreground} />
+      <div className="coast-vignette" />
+      <canvas className="coast-stars" ref={canvas} />
     </div>
   );
 }

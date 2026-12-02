@@ -1,36 +1,26 @@
-// Adapted from tshadofr/Leila, GPL-3.0-or-later.
-import { CSSProperties, PointerEvent, ReactNode, useCallback, useRef } from "react";
+// Leila pointer-following light, adapted to the Nebula Vice glass material.
+import { useCallback, useRef, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 
 export function GlowCard({ children, className = "", beam = false, onClick }: { children: ReactNode; className?: string; beam?: boolean; onClick?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const move = useCallback((e: PointerEvent<HTMLDivElement>) => {
+  const move = useCallback((event: PointerEvent<HTMLDivElement>) => {
     const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty("--gx", `${e.clientX - r.left}px`);
-    el.style.setProperty("--gy", `${e.clientY - r.top}px`);
+    if (!el || event.pointerType === "touch" || el.closest(".reduced,.runtime-busy")) return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty("--gx", (event.clientX - rect.left) + "px");
+    el.style.setProperty("--gy", (event.clientY - rect.top) + "px");
+    el.dataset.highlight = "true";
   }, []);
   const leave = useCallback(() => {
-    ref.current?.style.setProperty("--gx", "-400px");
-    ref.current?.style.setProperty("--gy", "-400px");
+    if (ref.current) ref.current.dataset.highlight = "false";
   }, []);
   return (
-    <div
-      ref={ref}
-      className={`glow-card ${onClick ? "clickable" : ""} ${className}`}
-      style={{ "--gx": "-400px", "--gy": "-400px" } as CSSProperties}
-      onPointerMove={move}
-      onPointerLeave={leave}
-      onClick={onClick}
-    >
-      <div className="glow-card-edge" />
-      <div className="glow-card-fill" />
-      <div className="glow-card-light" />
-      {beam && (
-        <div className="glow-card-beam">
-          <span />
-        </div>
-      )}
+    <div ref={ref} className={"glow-card " + (onClick ? "clickable " : "") + className}
+      style={{ "--gx": "50%", "--gy": "0%" } as CSSProperties}
+      data-highlight="false" onPointerMove={move} onPointerLeave={leave} onPointerCancel={leave} onClick={onClick}>
+      <div className="glow-card-edge" aria-hidden="true" />
+      <div className="glow-card-light" aria-hidden="true" />
+      {beam && <div className="glow-card-beam" aria-hidden="true"><span /></div>}
       <div className="glow-card-body">{children}</div>
     </div>
   );

@@ -1,6 +1,6 @@
 # NightFox Manager (migration preview)
 
-Native Tauri 2 / Rust backend and React 19 / TypeScript frontend. Motion and interaction patterns adapted from Leila (see THIRD_PARTY_NOTICES.md). The visual design restores the original NightFox VIP launcher identity: Nebula Vice Glass, original fox-and-crescent branding, navy/violet/magenta/cyan colors and a full labeled sidebar. Leila motion is retained and tuned to the quieter Nebula visual contract. Nightly-inspired colors do not imply Mozilla affiliation. See DESIGN.md.
+Native Tauri 2 / Rust backend and React 19 / TypeScript frontend. Motion and interaction patterns adapted from Leila (see THIRD_PARTY_NOTICES.md). The visual design restores the original NightFox VIP launcher identity: Nebula Vice Glass, original fox-and-crescent branding, navy/violet/magenta/cyan colors and a full labeled sidebar. The original VIP-Manager Nebula Coast palm/skyline vector is integrated as a layered coastal panorama, with a subtle NightFox fox-and-crescent spirit. Leila motion is retained and expanded with spring tilt, pointer lighting, bounded ripples, parallax and drift. The scene remains visible without motion. Nightly-inspired colors do not imply Mozilla affiliation. See DESIGN.md.
 
 ## Build on Windows x64
 
@@ -20,4 +20,4 @@ The old C# launcher and packaging script remain intact. Do not run both launcher
 
 ## Verification
 
-This remains a source migration preview until Windows CI and real-engine testing pass. Configuration replacement is atomic; unreadable settings are not silently replaced. The UI displays the backend's single process snapshot and retains unsaved form edits. Run npm test in launcher/manager for UI logic regression tests. Run the separate Windows manager CI, test the real engine with your own game files, and verify shader prep, cancellation, F1/F2, settings persistence, save profiles, and graphics combinations before replacing the legacy launcher. Cargo.lock for the standalone manager has not yet been generated; commit the resolved lockfile after a successful Windows build.
+This remains a source migration preview until Windows CI and real-engine testing pass. Configuration replacement is atomic; unreadable settings are not silently replaced. The UI displays the backend's single process snapshot and retains unsaved form edits. Run npm test in launcher/manager for UI logic and motion regression tests. Run the separate Windows manager CI, test the real engine with your own game files, and verify shader prep, cancellation, F1/F2, settings persistence, save profiles, and graphics combinations before replacing the legacy launcher. Cargo.lock for the standalone manager has not yet been generated; commit the resolved lockfile after a successful Windows build.

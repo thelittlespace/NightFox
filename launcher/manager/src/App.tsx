@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { AnimatePresence, motion, MotionConfig, useMotionValue, useSpring, type MotionStyle } from "motion/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Play, Library, Settings, Cpu, Gamepad2, FolderOpen, Download, CheckCircle2, AlertTriangle, X, Minus, Maximize, Square, RefreshCw, ArrowUpRight, ChevronRight, ShieldCheck, Activity, HardDrive, Zap } from "lucide-react";
+import { Play, Library, Settings, Cpu, Gamepad2, FolderOpen, Download, CheckCircle2, AlertTriangle, X, Minus, Maximize, Square, RefreshCw, ArrowUpRight, ChevronRight, ShieldCheck, Activity, HardDrive, Zap, SlidersHorizontal, Info, Monitor, Waves, CircleDot } from "lucide-react";
 import { api, type View } from "./lib/api";
 import { launchIssue, memoryWarning, optionDisabled, progressPercent, resolutionLabel } from "./lib/logic";
 import { Backdrop } from "./components/Backdrop";
 import { ButtonEffects } from "./components/ButtonEffects";
 import { GlowCard } from "./components/GlowCard";
+import { pointerUnit } from "./lib/motion";
 import foxArtwork from "../../../branding/startup.png";
 
 type Page="play"|"library"|"settings"|"system"|"controls";
@@ -30,11 +31,35 @@ const opts: {key:string;label:string;desc:string;values:[string,string][]}[]=[
 ];
 function Fox({size=38}:{size?:number}){return <img className="fox-mark" src={foxArtwork} width={size} height={size} alt="" draggable={false}/>}
 function Heading({eyebrow,title,description}:{eyebrow:string;title:string;description:string}){return <header className="page-heading"><span className="kicker">{eyebrow}</span><h1>{title}</h1><p>{description}</p></header>}
-function Tilt({children,onClick,disabled}:{children:React.ReactNode;onClick:()=>void;disabled:boolean}){
+function Tilt({children,onClick,disabled,enabled,label}:{children:ReactNode;onClick:()=>void;disabled:boolean;enabled:boolean;label:string}){
  const ref=useRef<HTMLButtonElement>(null);
- function move(e:PointerEvent<HTMLButtonElement>){const r=e.currentTarget.getBoundingClientRect();const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;ref.current?.style.setProperty("--rx",((.5-y)*10)+"deg");ref.current?.style.setProperty("--ry",((x-.5)*12)+"deg");ref.current?.style.setProperty("--mx",x*100+"%");ref.current?.style.setProperty("--my",y*100+"%");}
- function leave(){ref.current?.style.setProperty("--rx","0deg");ref.current?.style.setProperty("--ry","0deg");}
- return <button ref={ref} className="launch-card" disabled={disabled} onClick={onClick} onPointerMove={move} onPointerLeave={leave} style={{"--rx":"0deg","--ry":"0deg","--mx":"50%","--my":"50%"} as CSSProperties}>{children}</button>
+ const pitch=useMotionValue(0), yaw=useMotionValue(0);
+ const rx=useSpring(pitch,{stiffness:235,damping:27,mass:.8});
+ const ry=useSpring(yaw,{stiffness:235,damping:27,mass:.8});
+ const leave=useCallback(()=>{
+   pitch.set(0);yaw.set(0);
+   ref.current?.style.setProperty("--mx","50%");
+   ref.current?.style.setProperty("--my","42%");
+ },[pitch,yaw]);
+ useEffect(()=>{if(!enabled||disabled)leave();},[enabled,disabled,leave]);
+ function move(e:PointerEvent<HTMLButtonElement>){
+   if(!enabled||disabled||e.pointerType==="touch")return;
+   const r=e.currentTarget.getBoundingClientRect();
+   const pos=pointerUnit(e.clientX-r.left,e.clientY-r.top,r.width,r.height);
+   pitch.set(-pos.y*3.2);yaw.set(pos.x*4);
+   ref.current?.style.setProperty("--mx",((pos.x+1)*50)+"%");
+   ref.current?.style.setProperty("--my",((pos.y+1)*50)+"%");
+ }
+ return <motion.button ref={ref} className="launch-card" type="button" aria-label={label}
+   disabled={disabled} onClick={onClick} onPointerMove={move} onPointerLeave={leave} onPointerCancel={leave} onBlur={leave}
+   whileTap={enabled&&!disabled?{scale:.988}:undefined}
+   style={{rotateX:enabled&&!disabled?rx:0,rotateY:enabled&&!disabled?ry:0,transformPerspective:1500,"--mx":"50%","--my":"42%"} as MotionStyle}>{children}</motion.button>
+}
+function CheckLine({label,ok}:{label:string;ok:boolean}){
+ return <div className="dashboard-row"><span className="dashboard-key">{ok?<CheckCircle2 className="good" size={15}/>:<AlertTriangle className="warn" size={15}/>} {label}</span><span className={ok?"good":"warn"}>{ok?"Found":"Required"}</span></div>
+}
+function ValueLine({label,value}:{label:string;value:string}){
+ return <div className="dashboard-row"><span className="dashboard-key">{label}</span><strong title={value}>{value}</strong></div>
 }
 
 type DialogKind="memory"|"recommended"|"agility"|"restart"|"reloadControls"|"defaultControls"|null;
@@ -55,6 +80,7 @@ export default function App(){
  const [motionPreference,setMotionPreference]=useState(readMotionPreference),[systemReduced,setSystemReduced]=useState(()=>matchMedia("(prefers-reduced-motion: reduce)").matches);
  const motionOn=motionPreference&&!systemReduced;
  const busy=!!view?.run.busy;
+ const sceneMotion=motionOn&&!busy;
  const status=view?.run.status||initialStatus;
  const progress=view?.run.progress??null;
  const stopping=!!view?.run.stopping;
@@ -123,17 +149,54 @@ export default function App(){
    {name:"Hardware GPU scheduling",ok:view.hags===true,detail:view.hags===null?"Default / unknown":view.hags?"Enabled":"Disabled"}
  ]:[];
  const currentPage=nav.find(n=>n.id===page);
- return <MotionConfig reducedMotion={motionOn?"user":"always"} transition={{duration:motionOn ? .18 : 0}}><div className={"shell"+(!motionOn?" reduced":"")+(busy?" runtime-busy":"")}>
-  {motionOn&&<>{!busy&&<Backdrop/>}<ButtonEffects/></>}
-  <header className="titlebar" data-tauri-drag-region><div className="wordmark" data-tauri-drag-region><b data-tauri-drag-region>Night<span>Fox</span></b><small data-tauri-drag-region> / Manager</small><span className="title-page" data-tauri-drag-region> / {currentPage?.name}</span></div><div className="window-actions"><button title="Minimize" onClick={()=>void appWindow.minimize().catch(fail)}><Minus size={16}/></button><button title="Maximize or restore" onClick={()=>void appWindow.toggleMaximize().catch(fail)}><Maximize size={14}/></button><button title="Close" onClick={()=>void appWindow.close().catch(fail)}><X size={17}/></button></div></header>
-  <div className="workspace"><aside className="launcher-rail"><div className="rail-brand"><Fox size={48}/><div className="rail-brand-copy"><strong>Night<span>Fox</span></strong><small>NEBULA · VICE</small></div></div><div className="nav-label">WORKSPACE</div><nav className="nav-capsule" aria-label="Workspace">{nav.map(({id,name,Icon})=><button key={id} aria-label={name} aria-current={page===id?"page":undefined} onClick={()=>setPage(id)}>{page===id&&<motion.span layoutId="active-nav" className="rail-selection" transition={motionOn?{type:"spring",stiffness:400,damping:34}:{duration:0}}/>}<Icon size={20}/><small>{name}</small></button>)}</nav><div className="rail-version"><span className="rail-local"><i/>Local manager</span><span className="rail-build">NightFox · v{view?.version||"…"}</span></div></aside>
-  <main><AnimatePresence mode="wait"><motion.section key={page} className="screen-stage page" initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-4}} transition={{duration:motionOn ? .22 : 0,ease:[.2,.8,.2,1]}}>
+ return <MotionConfig reducedMotion={motionOn?"user":"always"} transition={{duration:motionOn ? .18 : 0}}><div className={"shell"+(!motionOn?" reduced":"")+(busy?" runtime-busy":"")+(page==="play"?" is-launcher":"")}>
+  <Backdrop enabled={motionOn} busy={busy}/>{motionOn&&<ButtonEffects/>}
+  <header className="titlebar" data-tauri-drag-region><div className="wordmark" data-tauri-drag-region><Fox size={23}/><b data-tauri-drag-region>Night<span>Fox</span></b><small data-tauri-drag-region> / Manager</small><span className="title-page" data-tauri-drag-region> / {currentPage?.name}</span></div><div className="window-actions"><button title="Minimize" onClick={()=>void appWindow.minimize().catch(fail)}><Minus size={16}/></button><button title="Maximize or restore" onClick={()=>void appWindow.toggleMaximize().catch(fail)}><Maximize size={14}/></button><button title="Close" onClick={()=>void appWindow.close().catch(fail)}><X size={17}/></button></div></header>
+  <div className="workspace"><aside className="launcher-rail"><div className="rail-brand"><Fox size={48}/><div className="rail-brand-copy"><strong>Night<span>Fox</span></strong><small>NEBULA VICE</small></div></div><div className="nav-label">WORKSPACE</div><nav className="nav-capsule" aria-label="Workspace">{nav.map(({id,name,Icon})=><button key={id} aria-label={name} aria-current={page===id?"page":undefined} onClick={()=>setPage(id)}>{page===id&&<motion.span layoutId="active-nav" className="rail-selection" transition={motionOn?{type:"spring",stiffness:400,damping:34}:{duration:0}}/>}<Icon size={20}/><small>{name}</small></button>)}</nav><div className="rail-version"><span className="rail-coast"><Waves size={16}/> <span>NEBULA COAST</span></span><span className="rail-local"><i/>Local manager</span><span className="rail-build">NightFox · v{view?.version||"…"}</span></div></aside>
+  <main><AnimatePresence mode="wait"><motion.section key={page} className="screen-stage page" initial={motionOn?{opacity:0,y:10}:false} animate={{opacity:1,y:0}} exit={motionOn?{opacity:0,y:-4}:{opacity:1}} transition={{duration:motionOn ? .20 : 0,ease:[.2,.8,.2,1]}}>
    {view?.configError&&<div className="readiness-note" role="alert"><AlertTriangle size={17}/><div><strong>Configuration unavailable</strong><p>{view.configError}</p></div></div>}{!view?<><Heading eyebrow="NIGHTFOX" title="Initializing manager" description={notice||"Reading your local configuration…"}/><button className="secondary-button" onClick={()=>void refresh()}>Retry</button></>:<>
-    {page==="play"&&<><Heading eyebrow="NIGHTFOX · WORKSPACE" title="Launcher" description="Your runtime. A clear start."/>
-      <div className="play-grid"><Tilt disabled={locked} onClick={()=>void start()}><span className="hero-art"><span className="hero-grid"/><span className="hero-copy"><span className="hero-kicker">VICTORY ENGINE · LOCAL RUNTIME</span><span className="hero-title">Night<span>Fox</span></span><span className="hero-sub">Ready for the night.</span><span className="hero-description">Run your own game build with the NightFox compatibility layer.</span><span className={"hero-build"+(view.gameReady?" selected":"")}><i/>{view.gameReady?"Local build selected":"No build selected"}</span></span><span className="hero-logo"><Fox size={152}/></span></span><span className="launch-footer"><span className="launch-cta"><Play size={18} fill="currentColor"/>{view.gameReady?"Launch game":"Add your game"}<ChevronRight size={16}/></span><span className="launch-footer-note">PC COMPATIBILITY</span></span></Tilt>
-      <GlowCard className="info-card" beam><span className="kicker">SYSTEM OVERVIEW</span><h2>{gpu?.name||"GPU not detected"}</h2><p>{view.specs.cpu}</p><div className="metrics"><div><strong>{gpu?(gpu.vramMb/1024).toFixed(1):"—"}</strong><small>GB VRAM</small></div><div><strong>{Math.round(view.specs.ramMb/1024)}</strong><small>GB RAM</small></div></div><button className="secondary-button" onClick={()=>setPage("system")}><Activity size={16}/> System report</button></GlowCard></div>
+    {page==="play"&&<div className="launch-workspace">
+      <header className="page-heading panorama-heading">
+        <div><span className="kicker"><span className="vice-slash">//</span> NIGHTFOX · WORKSPACE</span><h1>Ready for the night.</h1><p>Launcher <span className="heading-dot"/> Nebula Vice</p></div>
+        <span className="edition-sign"><CircleDot size={13}/> NEBULA / VICE <span>01</span></span>
+      </header>
+      <div className="play-grid">
+        <Tilt disabled={locked} enabled={sceneMotion} label={busy?"Game session active":view.gameReady?"Launch game":"Add your game"} onClick={()=>void start()}>
+          <span className="hero-art">
+            <span className="hero-grid" aria-hidden="true"/><span className="hero-ray" aria-hidden="true"/>
+            <span className="hero-copy"><span className="hero-kicker">VICTORY ENGINE / PC COMPATIBILITY</span><span className="hero-title">Night<span>Fox</span></span><span className="hero-edition"><i/> NEBULA VICE <i/></span><span className="hero-description">Your own game build. Your hardware. One local runtime.</span>
+            <span className={"hero-build"+(view.gameReady?" selected":"")}><i/>{view.gameReady?"Local build selected":"No build selected"}</span></span>
+            <span className="hero-logo"><span className="hero-halo"/><Fox size={160}/></span>
+          </span>
+          <span className="launch-footer"><span className="launch-cta"><Play size={18} fill="currentColor"/>{busy?"Session active":view.gameReady?"Launch game":"Add your game"}<ChevronRight size={17}/></span><span className="launch-footer-note">LOCAL RUNTIME</span></span>
+        </Tilt>
+        <GlowCard className="info-card" beam>
+          <div className="card-heading"><Cpu size={19}/><h2>System overview</h2><span className="card-slashes" aria-hidden="true">///</span></div>
+          <div className="hardware-row"><Monitor size={17}/><div><small>GRAPHICS</small><strong>{gpu?.name||"GPU not detected"}</strong></div></div>
+          <div className="hardware-row"><Cpu size={17}/><div><small>PROCESSOR</small><strong>{view.specs.cpu}</strong></div></div>
+          <div className="metrics"><div><strong>{gpu?(gpu.vramMb/1024).toFixed(1):"—"}</strong><small>GB VRAM</small></div><div><strong>{view.specs.ramMb?Math.round(view.specs.ramMb/1024):"—"}</strong><small>GB RAM</small></div></div>
+          <button className="text-button" onClick={()=>setPage("system")}><Activity size={15}/> System report <ChevronRight size={15}/></button>
+        </GlowCard>
+      </div>
       {issue&&!view.configError&&<div className="readiness-note"><AlertTriangle size={17}/><div><strong>Launch preparation required</strong><p>{issue}</p></div><button className="secondary-button" onClick={()=>setPage(!view.engineReady||!view.agilityReady?"system":"settings")}>Review <ChevronRight size={14}/></button></div>}
-      <div className="mini-grid">{[["Profile",c.profile==="1"?"Default":c.profile],["Resolution",resolutionLabel(c.resolution)],["Upscaling",(c.dlss||"off").toUpperCase()],["Frame target",c.fps==="title"?"30 FPS":c.fps+" FPS"]].map(([label,value])=><GlowCard key={label} className="mini"><small>{label}</small><strong>{value}</strong></GlowCard>)}</div></>}
+      <div className="dashboard-grid">
+        <GlowCard className="dashboard-card">
+          <div className="card-heading"><ShieldCheck size={18}/><h2>Launch readiness</h2></div>
+          <CheckLine label="Victory engine" ok={view.engineReady}/><CheckLine label="Game executable" ok={view.gameReady}/><CheckLine label="Direct3D 12 runtime" ok={view.agilityReady}/>
+          <button className="text-button" onClick={()=>setPage("system")}>Review prerequisites <ChevronRight size={14}/></button>
+        </GlowCard>
+        <GlowCard className="dashboard-card profile-card">
+          <div className="card-heading"><SlidersHorizontal size={18}/><h2>Active profile</h2></div>
+          <ValueLine label="Profile" value={c.profile==="1"?"Default":c.profile||"—"}/><ValueLine label="Resolution" value={resolutionLabel(c.resolution)}/><ValueLine label="Upscaling" value={(c.dlss||"off").toUpperCase()}/><ValueLine label="Frame target" value={c.fps==="title"?"30 FPS":(c.fps||"—")+" FPS"}/>
+          <button className="text-button" onClick={()=>setPage("settings")}>Graphics settings <ChevronRight size={14}/></button>
+        </GlowCard>
+        <GlowCard className="dashboard-card local-card">
+          <div className="card-heading"><Info size={18}/><h2>Local runtime</h2></div>
+          <ValueLine label="Manager" value={"v"+view.version}/><ValueLine label="Engine build" value={c.build==="diag"?"Diagnostics":"Release"}/><ValueLine label="Library" value={view.gameReady?"Build selected":"No build"}/>
+          <div className="dashboard-actions"><button className="text-button" onClick={()=>setPage("library")}><Library size={14}/> Library <ChevronRight size={14}/></button><button className="text-button" disabled={pending} onClick={()=>void action(()=>api.folder("logs"))}><FolderOpen size={14}/> Logs <ChevronRight size={14}/></button></div>
+        </GlowCard>
+      </div>
+    </div>}
     {page==="library"&&<><Heading eyebrow="LOCAL LIBRARY" title="Your game build" description="NightFox never includes or downloads game files. Select your own copy."/><GlowCard className="panel-pad"><div className="between"><div><span className="kicker">BUILD 01</span><h2>{view.gameReady?"Game build installed":"No build selected"}</h2><p className="path">{c.game_exe||"Choose an executable (.exe) from your own game folder."}</p></div><Fox size={65}/></div><div className="actions"><button disabled={locked} className="primary-button" onClick={()=>void pick("game")}><FolderOpen size={16}/> {view.gameReady?"Change build":"Add build"}</button><button disabled={pending||!view.gameReady} className="secondary-button" onClick={()=>void action(()=>api.folder("game"))}>Open folder</button></div></GlowCard>
     <GlowCard className="panel-pad"><h2>Storage & files</h2><p className="path">Shader cache: {view.cacheDir}</p><p className="path">Logs: {view.logDir}</p><div className="actions"><button disabled={locked} className="secondary-button" onClick={()=>void pick("cache")}><HardDrive size={16}/> Cache location</button><button disabled={locked} className="secondary-button" onClick={()=>void mutate(api.resetCache)}>Default cache</button>{["cache","logs","saves","engine"].map(k=><button key={k} className="secondary-button" onClick={()=>void action(()=>api.folder(k))}>Open {k}</button>)}</div></GlowCard>
     <GlowCard className="panel-pad"><h2>NightFox releases</h2><p>Open the official repository releases. No automatic executable replacement.</p><button className="secondary-button" onClick={()=>void action(api.releases)}><Download size={16}/> Releases <ArrowUpRight size={14}/></button></GlowCard></>}
@@ -141,16 +204,17 @@ export default function App(){
      {busy&&<p className="warning">Launch settings are locked while running. Stop the game to change them.</p>}{!busy&&<p className="settings-note">DLSS, frame generation and display choices are checked together. Options unavailable on this system are disabled.</p>}
      <GlowCard className="panel-pad settings-panel"><h2>Graphics & display</h2>{opts.map((o,index)=><div key={o.key}>{index===9&&<h2 className="settings-group-title">Profiles & runtime</h2>}<div className="setting-row"><div><strong>{o.label}</strong><p>{o.desc}</p></div><select aria-label={o.label} disabled={locked} value={c[o.key]||o.values[0][0]} onChange={e=>void mutate(()=>api.set(o.key,e.target.value))}>{o.values.map(([v,l])=><option key={v} value={v} disabled={optionDisabled(view,o.key,v)}>{l}</option>)}</select></div></div>)}</GlowCard>
      <GlowCard className="panel-pad"><h2>Advanced engine overrides</h2><p>One VICTORY_NAME=value per line. These override the engine defaults; only change them if you know their purpose.</p><textarea aria-label="Advanced engine overrides" disabled={locked} value={extra} onChange={e=>setExtraDraft(e.target.value)} rows={6}/><div className="actions"><button className="primary-button" disabled={locked||!extraDirty} onClick={()=>void mutate(()=>api.set("extra",extra),()=>setExtraDraft(null))}>Save overrides</button><button className="secondary-button" disabled={pending||!extraDirty} onClick={()=>setExtraDraft(null)}>Discard draft</button>{extraDirty&&<span className="dirty-label">Unsaved changes</span>}</div></GlowCard>
-     <GlowCard className="panel-pad"><div className="between"><div><h2>Interface animations</h2><p>Particle background, glow, ripple, card tilt and transitions.</p></div><button className="secondary-button" aria-pressed={motionOn} disabled={systemReduced} onClick={()=>setMotionPreference(v=>!v)}>{systemReduced?"System reduced motion":motionOn?"On":"Off"}</button></div></GlowCard></>}
+     <GlowCard className="panel-pad"><div className="between"><div><h2>Nebula motion</h2><p>Depth layers, drifting stars, pointer lighting, spring tilt, ripple and transitions. Scenic movement pauses while the runtime is active or the window is unfocused.</p></div><button className="secondary-button" aria-pressed={motionOn} disabled={systemReduced} onClick={()=>setMotionPreference(v=>!v)}>{systemReduced?"System reduced motion":motionOn?"On":"Off"}</button></div></GlowCard></>}
     {page==="system"&&<><Heading eyebrow="HARDWARE & REQUIREMENTS" title="System report" description="Detected locally. Recommendations are hardware-based, not benchmark guarantees."/><div className="mini-grid">{[["GPU",gpu?.name||"Unknown"],["CPU",view.specs.cpu],["RAM",Math.round(view.specs.ramMb/1024)+" GB"],["Windows",view.specs.os]].map(([l,v])=><GlowCard className="mini" key={l}><small>{l}</small><strong>{v}</strong></GlowCard>)}</div><GlowCard className="panel-pad"><h2><ShieldCheck size={19}/> Prerequisite check</h2>{checks.map(check=><div className="check-row" key={check.name}>{check.ok?<CheckCircle2 className="good" size={20}/>:<AlertTriangle className="warn" size={20}/>}<div><strong>{check.name}</strong><p>{check.detail}</p></div>{!check.ok&&check.name==="Direct3D 12 runtime"&&<button className="secondary-button" disabled={pending||busy||!view.engineReady} onClick={()=>setDialog("agility")}>Install runtime</button>}</div>)}<button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Refresh</button></GlowCard></>}
     {page==="controls"&&<><Heading eyebrow="INPUT CONFIGURATION" title="Your controls" description="Edit the existing controls.txt file. Key codes are Windows virtual-key hexadecimal values."/><GlowCard className="panel-pad"><p>Two bindings per action. Mouse look, sensitivity, inverted Y and deadzone are preserved. Changes apply to the engine's shared controls file.</p><textarea aria-label="Controller and keyboard bindings" className="controls-text" value={controls} disabled={pending||savedControls===null} rows={25} onChange={e=>setControls(e.target.value)}/><div className="actions"><button className="primary-button" disabled={pending||!controlsDirty} onClick={()=>void exclusive(async()=>{await api.saveControls(controls);setSavedControls(controls);setNotice("Controls saved.");})}>Save controls</button><button className="secondary-button" disabled={pending||savedControls===null} onClick={()=>controlsDirty?setDialog("defaultControls"):void loadControls(true)}>Load defaults</button><button className="secondary-button" disabled={pending} onClick={()=>controlsDirty?setDialog("reloadControls"):void loadControls()} >Reload</button>{controlsDirty&&<span className="dirty-label">Unsaved changes</span>}</div></GlowCard></>}
    </>}
   </motion.section></AnimatePresence></main></div>
   <footer className="runtime-bar">
+   <div className="runtime-identity"><Fox size={35}/><div><strong>NightFox Runtime</strong><small>LOCAL SESSION</small></div></div>
    <div className="runtime-summary" role="status" aria-live="polite">
     <span className={"runtime-state "+status.state}><i/>{stopping?"Stopping":status.state==="preparing"?"Preparing":status.state==="running"?"Running":status.state==="error"?"Error":"Idle"}</span>
     <div className="runtime-copy"><strong>{status.message}</strong>{progress&&<small>{progress.detail}{pct!==null?" · "+pct+"%":""}</small>}</div>
-    {progress&&<div className="runtime-progress" role="progressbar" aria-label={progress.stage} aria-valuenow={pct??undefined} aria-valuemin={0} aria-valuemax={100}><motion.div className={pct===null?"indeterminate":""} animate={{width:pct===null?"35%":pct+"%"}}/></div>}
+    {progress&&<div className="runtime-progress" role="progressbar" aria-label={progress.stage} aria-valuenow={pct??undefined} aria-valuemin={0} aria-valuemax={100}><motion.div className={pct===null?"indeterminate":"determinate"} initial={false} animate={{width:pct===null?"35%":pct+"%"}} transition={{duration:motionOn ? .30 : 0,ease:[.2,.8,.2,1]}}/></div>}
    </div>
    <div className="runtime-actions">{view?.run.canSkip&&<button className="secondary-button" disabled={pending||stopping} onClick={()=>void action(api.skip)}>Skip warm-up</button>}
     {view?.run.canRestart&&<button className="secondary-button" disabled={pending||stopping} onClick={()=>setDialog("restart")}><RefreshCw size={15}/> Restart</button>}

@@ -39,3 +39,11 @@ states, reduced motion, and the original icon on the title bar/taskbar.
 ## Refined workspace
 
 A persistent runtime footer presents real process status on every page, with contextual stop, skip and restart. Main pages scroll independently; the footer never moves with their content. Graphics and runtime settings are visually grouped, invalid combinations are disabled, unsaved drafts are marked, and destructive draft replacement uses a keyboard-accessible native dialog. Motion preferences persist and system reduced-motion is respected. Particles pause during game preparation and execution.
+
+## NightFox Nebula Coast
+
+The actual owner-authored VIP coastal artwork from commit `94d551915ed113dd8a8998035da0a61d1567be3b` (original blob `45d5517598655e032f221569c5a4249d70913ac3`) is adapted at source level, not replaced by a concept screenshot. The original palms, shoreline and city geometry remain recognizable. The sky has deeper Nightly tones, a restrained fox-and-crescent spirit, and the same original sunset. The palm geometry is isolated as a transparent foreground so the background and foreground can move independently. Both SVGs are local vector artwork; no remote image or game asset is used.
+
+The home workspace now has a coastal panorama hero, original NightFox mark, one main action, real hardware values, three compact readiness/profile/runtime panels, and a branded persistent runtime dock. No fabricated GPU utilization, engine services, release versions, or updater settings are shown. Other pages use the same material, typography and palette. Existing API calls, settings, state machine, local paths and game behavior are not replaced.
+
+Leila's interaction patterns are carried forward through time-based parallax, a bounded 30 Hz particle loop, spring-based card tilt, pointer-following glass edges, bounded click ripples, animated route selection, short staggered entries and a real-progress highlight. Ambient motion stops when unfocused, hidden, preparing or running, and when the system or user disables motion; the static artwork remains visible. Test at both native window sizes, including keyboard navigation, scroll, long paths, static motion preference, and busy-state transitions.
