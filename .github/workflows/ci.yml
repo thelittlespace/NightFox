@@ -31,6 +31,9 @@ jobs:
       - name: Package publication and rollback regression tests
         shell: powershell
         run: .\scripts\test-package-transaction.ps1
+      - name: Scoped storage cleaner regression tests
+        shell: powershell
+        run: .\scripts\test-storage-cleaner.ps1
       - name: Launcher layout and DPI smoke tests
         shell: powershell
         run: .\scripts\test-launcher-layout.ps1

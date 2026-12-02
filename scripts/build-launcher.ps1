@@ -29,7 +29,7 @@ if (!$NativeOnly) {
     & (Join-Path $PSScriptRoot 'restore-webview2.ps1') -Out $web
     $compilerArgs += @('-define:NIGHTFOX_WEBVIEW','-r:System.Web.Extensions.dll',
         "-r:$(Join-Path $web $webNames[0])","-r:$(Join-Path $web $webNames[1])",
-        (Join-Path $repo 'launcher\ModernLauncher.cs'))
+        (Join-Path $repo 'launcher\ModernLauncher.cs'), (Join-Path $repo 'launcher\StorageCleaner.cs'))
     foreach ($name in @('index.html','nebula.css','nightfox.css','icons.js','render-state.js','app.js')) {
         $asset = Join-Path (Join-Path $repo 'launcher\ui') $name
         $compilerArgs += "-resource:$asset,NightFox.Web.$name"

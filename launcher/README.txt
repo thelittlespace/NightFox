@@ -141,3 +141,10 @@ presents and final Streamline status from the strict synthetic probe. A pass
 requires a successful engine exit, complete matching evidence and an unchanged
 profile. These are not gameplay FPS. Preparation cancellation and pipeline
 skip are observed by the worker before and during subprocess execution.
+
+Storage cleaner: scan before selecting files; the newest eight recognized session
+logs, current diagnostic logs, SDKs, verified MFG DLLs, shaders, pipeline caches,
+profiles, saves and backup packages stay protected. Only older NightFox session
+logs (30 days) and abandoned pinned-version MFG partial ZIPs (7 days) qualify.
+The scan expires after five minutes. Logical file bytes are not guaranteed free
+space; the volume overview is measured separately. No RAM/VRAM trimming.
