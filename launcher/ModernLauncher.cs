@@ -31,7 +31,7 @@ namespace NightFox
         readonly Label title, description;
         readonly Button retry, recovery;
         readonly bool motion;
-        bool failure;
+        bool failure, released;
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
@@ -85,6 +85,7 @@ namespace NightFox
 
         void Animate()
         {
+            if (released) return;
             if (Visible && motion && !failure) animation.Start(); else animation.Stop();
         }
 
@@ -141,7 +142,7 @@ namespace NightFox
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { animation.Stop(); animation.Dispose(); if (logo != null) logo.Dispose(); }
+            if (disposing && !released) { released = true; animation.Stop(); animation.Dispose(); if (logo != null) logo.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -268,6 +269,9 @@ namespace NightFox
         StartupSurface startup;
         bool modernPainted;
         bool modernHandling;
+        readonly System.Windows.Forms.Timer diagnosticRefresh = new System.Windows.Forms.Timer();
+        string verifiedCacheStamp = "";
+        string diagnosticStage = "";
         bool diagnosticBusy;
         volatile bool diagnosticCancelled;
         string installState = "Noch nicht geprüft";
@@ -280,6 +284,9 @@ namespace NightFox
             PreferredWindow(1270, 800, 700, 500);
             shell.Visible = false;
             startup = new StartupSurface(OpenModern, OpenNativeRecovery);
+            diagnosticRefresh.Interval = 900;
+            diagnosticRefresh.Tick += delegate { if (diagnosticBusy) PublishModern(); else diagnosticRefresh.Stop(); };
+            FormClosed += delegate { diagnosticRefresh.Stop(); diagnosticRefresh.Dispose(); };
             Controls.Add(startup);
             startup.BringToFront();
         }
@@ -299,12 +306,15 @@ namespace NightFox
             startup.Visible = true;
             startup.BringToFront();
             startup.SetStage("WebView2 wird gestartet ...");
+            startup.Update();
             shell.Visible = false;
             modernPainted = false;
             WebSurface surface = null;
             try
             {
-                surface = new WebSurface(ModernCommand, ModernFailed);
+                surface = new WebSurface(
+                    delegate(string message) { if (modern == surface) ModernCommand(message); },
+                    delegate(string error) { if (modern == surface) ModernFailed(error); });
                 modern = surface;
                 Controls.Add(surface.Control);
                 // Keep the browser visible behind the overlay: its renderer must
@@ -331,7 +341,7 @@ namespace NightFox
                 surface.Control.Focus();
                 bool verified = await Task.Run(delegate { return MfgProxy.Installed(); });
                 if (modern != surface || IsDisposed) return;
-                if (!diagnosticBusy && installState == "Noch nicht geprüft") installState = verified ? "Verifiziert" : "Nicht installiert / nicht verifiziert";
+                if (!diagnosticBusy && installState == "Noch nicht geprüft") RememberVerifiedCache(verified);
                 PublishModern();
             }
             catch (Exception ex)
@@ -349,7 +359,7 @@ namespace NightFox
                 File.AppendAllText(Path.Combine(Store.LogDir, "launcher-ui.log"), DateTime.Now.ToString("o") + " " + error + "\r\n");
             }
             catch (Exception) { }
-            if (diagnosticBusy) { diagnosticCancelled = true; EndProcess(tool); }
+            if (diagnosticBusy) diagnosticCancelled = true;
             WebSurface old = modern;
             modern = null; modernPainted = false;
             if (startup == null) PrepareStartupSurface();
@@ -393,6 +403,38 @@ namespace NightFox
             catch (Exception) { return ""; }
         }
 
+        static string CacheStamp()
+        {
+            try
+            {
+                FileInfo info = new FileInfo(MfgProxy.CachedDll);
+                return info.Exists ? info.Length + ":" + info.LastWriteTimeUtc.Ticks : "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        void RememberVerifiedCache(bool verified)
+        {
+            verifiedCacheStamp = verified ? CacheStamp() : "";
+            installState = verifiedCacheStamp.Length > 0 ? "Verifiziert" : "Nicht installiert / nicht verifiziert";
+        }
+
+        void CheckCachedState()
+        {
+            if (diagnosticBusy || verifiedCacheStamp.Length == 0) return;
+            if (verifiedCacheStamp != CacheStamp())
+            {
+                verifiedCacheStamp = "";
+                installState = "Geändert – erneut prüfen";
+                testKey = "";
+            }
+        }
+
+        void DiagnosticStage(string stage)
+        {
+            Ui(delegate { diagnosticStage = stage; status.Text = stage; PublishModern(); });
+        }
+
         string TestIdentity(Dictionary<string, string> env)
         {
             var entries = new List<string>();
@@ -411,7 +453,7 @@ namespace NightFox
                 }
             }
             return Victory + "|" + File.GetLastWriteTimeUtc(Victory).Ticks + "|" + card.Name + "|" +
-                store.Get("mfg_loader", "winmm") + "|" + string.Join("\n", entries.ToArray());
+                store.Get("mfg_loader", "winmm") + "|" + Recommended.GpuScheduling() + "|" + CacheStamp() + "|" + string.Join("\n", entries.ToArray());
         }
 
         string ChoiceLabel(string key)
@@ -428,6 +470,7 @@ namespace NightFox
             if (modernHandling || modern == null || !modern.Ready || IsDisposed || status == null) return;
             try
             {
+                CheckCachedState();
                 Dictionary<string, string> env = Settings.Environment_(store, card, false);
                 var options = new List<object>();
                 foreach (Opt o in Settings.Options(card))
@@ -446,7 +489,8 @@ namespace NightFox
                 env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames);
                 bool mfg = Settings.NeedsMfg(env);
                 bool enabled = store.Get("mfg_unlocker", "0") == "1";
-                string proof = testKey.Length != 0 && testKey == TestIdentity(env) ? testState : "Nicht für dieses Profil geprüft";
+                string proof = diagnosticBusy && testState == "GPU-Test läuft" ? testState :
+                    testKey.Length != 0 && testKey == TestIdentity(env) ? testState : "Nicht für dieses Profil geprüft";
                 modern.Send(json.Serialize(new { type = "state", data = new {
                     version = Application.ProductVersion, engine = File.Exists(Victory), enginePath = Victory,
                     gpu = card.Name, vram = card.Gb, legacyRtx = card.LegacyRtx,
@@ -459,7 +503,9 @@ namespace NightFox
                     resolution = ChoiceLabel("resolution"), dlss = ChoiceLabel("dlss"), framegen = ChoiceLabel("framegen"), profile = ChoiceLabel("profile"),
                     installState = installState, testState = proof, status = status.Text, options = options,
                     extra = store.Get("extra", ""), busy = diagnosticBusy || game != null || loading != null,
-                    diagnosticBusy = diagnosticBusy, logDir = Store.LogDir,
+                    diagnosticBusy = diagnosticBusy, diagnosticStage = diagnosticStage,
+                    settingsError = store.LastSaveError, logDir = Store.LogDir,
+                    uiLog = Tail(Path.Combine(Store.LogDir, "launcher-ui.log"), 12000),
                     installLog = Tail(Path.Combine(Store.LogDir, "get-mfg.log"), 16000),
                     testLog = Tail(Path.Combine(Store.LogDir, "mfg-test.log"), 22000), gameLog = Tail(LatestLog(), 18000)
                 } }));
@@ -488,7 +534,7 @@ namespace NightFox
                 if (!modernPainted) throw new InvalidOperationException("Launcher is still initializing.");
                 if (action == "cancel-test")
                 {
-                    if (diagnosticBusy) { diagnosticCancelled = true; EndProcess(tool); status.Text = "Cancelling diagnostic..."; }
+                    if (diagnosticBusy) { diagnosticCancelled = true; diagnosticStage = "Abbruch läuft ..."; status.Text = diagnosticStage; }
                     return;
                 }
                 if (action == "logs" || action == "proxy-logs")
@@ -496,6 +542,23 @@ namespace NightFox
                     string folder = action == "logs" ? Store.LogDir : MfgProxy.Root;
                     Directory.CreateDirectory(folder);
                     Process.Start("explorer.exe", "\"" + folder + "\"");
+                    return;
+                }
+                if (action == "copy-log")
+                {
+                    string file;
+                    switch (key)
+                    {
+                        case "game": file = LatestLog(); break;
+                        case "install": file = Path.Combine(Store.LogDir, "get-mfg.log"); break;
+                        case "test": file = Path.Combine(Store.LogDir, "mfg-test.log"); break;
+                        case "ui": file = Path.Combine(Store.LogDir, "launcher-ui.log"); break;
+                        default: throw new ArgumentException("Unknown log type");
+                    }
+                    string excerpt = Tail(file, 22000);
+                    if (excerpt.Length == 0) throw new InvalidOperationException("Dieses Protokoll ist leer.");
+                    Clipboard.SetText(excerpt);
+                    status.Text = "Protokollauszug in die Zwischenablage kopiert.";
                     return;
                 }
                 if (diagnosticBusy || game != null || loading != null)
@@ -525,6 +588,7 @@ namespace NightFox
                     case "test-mfg": BeginMfgDiagnostic(true); break;
                     default: throw new ArgumentException("Unknown launcher action");
                 }
+                if (store.LastSaveError != null) status.Text = "Einstellungen konnten nicht gespeichert werden: " + store.LastSaveError;
             }
             catch (Exception ex)
             {
@@ -552,9 +616,12 @@ namespace NightFox
             bool proxy = probe && MfgProxy.Use(store, env);
             string identity = TestIdentity(env);
             diagnosticBusy = true; diagnosticCancelled = false;
+            diagnosticRefresh.Start();
+            verifiedCacheStamp = "";
             installState = "Prüfung läuft";
             if (probe) { testKey = identity; testState = "GPU-Test läuft"; }
-            status.Text = probe ? "MFG GPU-Test wird vorbereitet..." : "MFG-Installation wird geprüft...";
+            diagnosticStage = probe ? "GPU-Test wird vorbereitet ..." : "MFG-Installation wird geprüft ...";
+            status.Text = diagnosticStage;
             Thread worker = new Thread(delegate()
             {
                 bool verified = false, passed = false;
@@ -563,10 +630,18 @@ namespace NightFox
                 {
                     Directory.CreateDirectory(Store.LogDir);
                     string installLog = Path.Combine(Store.LogDir, "get-mfg.log");
-                    if (needsD3d12 && RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { }, engine, 240000) != 0)
-                        throw new IOException("Direct3D 12 runtime installation failed.");
+                    File.WriteAllText(installLog, "# NightFox MFG " + DateTime.Now.ToString("o") + "\r\n");
+                    Func<bool> stop = delegate { return diagnosticCancelled; };
+                    if (needsD3d12)
+                    {
+                        DiagnosticStage("Direct3D 12 wird eingerichtet ...");
+                        int d3d12 = RunTool("get-d3d12", env, Path.Combine(Store.LogDir, "get-d3d12.log"), delegate(string line) { }, engine, 240000, stop);
+                        if (diagnosticCancelled) throw new OperationCanceledException();
+                        if (d3d12 != 0 || D3d12Check.Missing(here)) throw new IOException("Direct3D 12 runtime installation failed.");
+                    }
                     if (diagnosticCancelled) throw new OperationCanceledException();
-                    int code = RunTool("get-mfg", env, installLog, delegate(string line) { }, engine, 360000);
+                    DiagnosticStage("MFG Unlocker wird geladen und verifiziert ...");
+                    int code = RunTool("get-mfg", env, installLog, delegate(string line) { }, engine, 360000, stop);
                     if (diagnosticCancelled) throw new OperationCanceledException();
                     verified = code == 0 && MfgProxy.Installed();
                     if (!verified) throw new IOException("MFG download or SHA-256 verification failed. See get-mfg.log.");
@@ -576,6 +651,7 @@ namespace NightFox
                         var probeEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
                         if (proxy)
                         {
+                            DiagnosticStage("Isolierter WinMM-Proxy wird vorbereitet ...");
                             executable = MfgProxy.Prepare(engine, here);
                             probeEnv["VICTORY_MFG_WINMM_PROXY"] = "1";
                             File.AppendAllText(installLog, "\r\nWinMM proxy runtime: " + Path.GetDirectoryName(executable) + "\r\n");
@@ -584,7 +660,9 @@ namespace NightFox
                         string testLog = Path.Combine(Store.LogDir, "mfg-test.log");
                         string frames; env.TryGetValue("VICTORY_FRAMEGEN_FRAMES", out frames);
                         File.WriteAllText(testLog, "# Requested: " + (frames ?? "2") + "x; method: " + (proxy ? "WinMM" : "Direct") + "\r\n");
-                        int tested = RunTool("upscaler-check --require-mfg --output 1920x1080", probeEnv, testLog, delegate(string line) { }, executable, 240000);
+                        identity = TestIdentity(env);
+                        DiagnosticStage("GPU-Test für " + (frames ?? "2") + "× läuft ...");
+                        int tested = RunTool("upscaler-check --require-mfg --output 1920x1080", probeEnv, testLog, delegate(string line) { }, executable, 240000, stop);
                         if (diagnosticCancelled) throw new OperationCanceledException();
                         passed = tested == 0;
                         outcome = passed ? "GPU-Test bestanden: angeforderter Multiplikator in der Testszene bestätigt." :
@@ -596,8 +674,10 @@ namespace NightFox
                 catch (Exception ex) { outcome = "MFG: " + ex.Message; }
                 Ui(delegate {
                     diagnosticBusy = false;
-                    installState = verified ? "Verifiziert" : "Nicht verifiziert";
-                    if (probe) { testKey = identity; testState = passed ? "Bestanden" : diagnosticCancelled ? "Abgebrochen" : "Nicht bestanden"; }
+                    diagnosticRefresh.Stop();
+                    diagnosticStage = "";
+                    RememberVerifiedCache(verified);
+                    if (probe) { testKey = identity; testState = diagnosticCancelled ? "Abgebrochen" : passed ? "Bestanden" : "Nicht bestanden"; }
                     status.Text = outcome;
                     PublishModern();
                 });

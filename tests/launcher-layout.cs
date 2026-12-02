@@ -153,6 +153,21 @@ namespace NightFox
             finally { System.IO.Directory.Delete(dir, true); }
         }
 
+        static void CheckAtomicSettings()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nightfox-settings-test-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string file = System.IO.Path.Combine(dir, "settings.ini");
+                Store.WriteSettingsAtomic(file, new string[] { "first=1" });
+                Store.WriteSettingsAtomic(file, new string[] { "second=2" });
+                Assert(System.IO.File.ReadAllLines(file)[0] == "second=2", "Atomic settings replacement failed");
+                Assert(System.IO.Directory.GetFiles(dir).Length == 1, "Temporary settings file was left behind");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
         [STAThread]
         static int Main()
         {
@@ -160,6 +175,7 @@ namespace NightFox
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             CheckOptions();
+            CheckAtomicSettings();
             CheckProxy();
             CheckCard();
             CheckShell();

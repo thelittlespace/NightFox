@@ -112,3 +112,13 @@ Play bar. Use mouse wheel, scrollbar or focus the page and use Page Down. Each
 page remembers its scroll position and expanded details when you switch pages.
 The Diagnose page shows one selectable log at a time; it is a bounded excerpt.
 The MFG Control Center separates setup, the saved multiplier and the GPU test.
+
+Startup: the animated original NightFox mark stays visible until the modern UI
+acknowledges its first render. Windows reduced-motion settings are respected.
+If WebView2 fails, retry or explicitly choose native recovery. In Diagnose,
+select the launcher, game, installation or test log and copy the excerpt.
+The MFG test refreshes local progress and logs while running. Cancellation is
+polled by its worker; an already running child downloader may finish.
+Settings use an atomic file replacement; advanced edits must be saved or
+discarded before playing or testing. Changed cache metadata invalidates the
+in-session verification; the next install/test still verifies SHA-256.

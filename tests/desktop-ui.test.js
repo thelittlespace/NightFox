@@ -86,3 +86,17 @@ test('native startup hides legacy controls and waits for a painted desktop',()=>
  assert.ok(js.includes("action:'ui-painted'"));
  assert.ok(js.includes('window.requestAnimationFrame(()=>window.requestAnimationFrame(painted))'));
 });
+
+test('QoL: verified cache invalidation, bounded diagnostic cancellation and unsaved edits',()=>{
+ const launcher=read('launcher/Launcher.cs'),host=read('launcher/ModernLauncher.cs'),js=read('launcher/ui/app.js');
+ assert.ok(launcher.includes('File.Replace(temp, path, null)'));
+ assert.ok(launcher.includes('stopRequested != null && stopRequested()'));
+ assert.ok(host.includes('verifiedCacheStamp != CacheStamp()'));
+ assert.ok(host.includes('diagnosticRefresh.Interval = 900'));
+ assert.ok(host.includes('identity = TestIdentity(env)'));
+ assert.ok(host.includes('case "ui": file = Path.Combine(Store.LogDir, "launcher-ui.log")'));
+ assert.ok(host.includes('Clipboard.SetText(excerpt)'));
+ assert.ok(js.includes('extraDirty()'));
+ assert.ok(js.includes('data-discard-extra'));
+ assert.ok(js.includes("action==='copy-log'?state.logTab"));
+});

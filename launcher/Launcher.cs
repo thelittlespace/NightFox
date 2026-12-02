@@ -171,18 +171,38 @@ namespace NightFox
 
         public void Set(string key, string value) { values[key] = value ?? ""; }
 
+        public string LastSaveError { get; private set; }
+
+        internal static void WriteSettingsAtomic(string path, string[] lines)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(temp, lines, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public void Save()
         {
+            LastSaveError = null;
             try
             {
                 Directory.CreateDirectory(Dir);
                 List<string> lines = new List<string>();
                 foreach (KeyValuePair<string, string> p in values) lines.Add(p.Key + "=" + p.Value.Replace("\r", "").Replace("\\", "\\\\").Replace("\n", "\\n"));
                 lines.Sort(StringComparer.Ordinal);
-                File.WriteAllLines(File_, lines.ToArray(), new UTF8Encoding(false));
+                WriteSettingsAtomic(File_, lines.ToArray());
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException ex) { LastSaveError = ex.Message; }
+            catch (UnauthorizedAccessException ex) { LastSaveError = ex.Message; }
         }
     }
 
@@ -2622,6 +2642,7 @@ namespace NightFox
 #endif
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
+            if (store.LastSaveError != null) { status.Text = "Settings could not be saved: " + store.LastSaveError; return; }
             if (!File.Exists(Victory)) { status.Text = "nightfox-engine.exe is not beside this launcher."; return; }
             if (File.Exists(Path.Combine(here, "winmm.dll")))
             {
@@ -2694,7 +2715,7 @@ namespace NightFox
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (got != 0) { Ui(delegate { BackToLauncher("MFG Unlocker could not be verified/downloaded (Logs: get-mfg.log). Turn MFG off, or select FSR 3, and try again."); }); return; }
 #if NIGHTFOX_WEBVIEW
-                    Ui(delegate { installState = "Verifiziert"; });
+                    Ui(delegate { RememberVerifiedCache(true); });
 #endif
                 }
                 Dictionary<string, string> toolEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
@@ -2800,8 +2821,9 @@ namespace NightFox
         }
 
         int RunTool(string arguments, Dictionary<string, string> env, string logFile, Action<string> line,
-            string engineOverride = null, int timeoutMilliseconds = 0)
+            string engineOverride = null, int timeoutMilliseconds = 0, Func<bool> stopRequested = null)
         {
+            if (stopRequested != null && stopRequested()) return -2;
             object gate = new object();
             using (StreamWriter w = new StreamWriter(logFile, true, new UTF8Encoding(false)))
             using (Process p = new Process())
@@ -2811,7 +2833,7 @@ namespace NightFox
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {
                     if (e.Data == null) return;
-                    lock (gate) { w.WriteLine(e.Data); }
+                    lock (gate) { try { w.WriteLine(e.Data); } catch (ObjectDisposedException) { } }
                     line(e.Data);
                 };
                 p.OutputDataReceived += on;
@@ -2822,11 +2844,26 @@ namespace NightFox
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
                 try
                 {
-                    if (timeoutMilliseconds > 0 && !p.WaitForExit(timeoutMilliseconds))
+                    if (timeoutMilliseconds > 0 || stopRequested != null)
                     {
-                        EndProcess(p);
-                        lock (gate) { w.WriteLine("Error: diagnostic process timed out."); }
-                        return -1;
+                        Stopwatch elapsed = Stopwatch.StartNew();
+                        while (!p.WaitForExit(150))
+                        {
+                            if (stopRequested != null && stopRequested())
+                            {
+                                EndProcess(p);
+                                if (p.HasExited) p.WaitForExit();
+                                lock (gate) { w.WriteLine("Diagnostic cancelled."); }
+                                return -2;
+                            }
+                            if (timeoutMilliseconds > 0 && elapsed.ElapsedMilliseconds >= timeoutMilliseconds)
+                            {
+                                EndProcess(p);
+                                if (p.HasExited) p.WaitForExit();
+                                lock (gate) { w.WriteLine("Error: diagnostic process timed out."); }
+                                return -1;
+                            }
+                        }
                     }
                     p.WaitForExit(); // Drain asynchronous stdout and stderr.
                     return p.ExitCode;
