@@ -41,3 +41,24 @@ test('bridge requires explicit UI actions and an exact MFG test identity',()=>{
  assert.ok(host.includes('diagnosticCancelled = true'));
  assert.ok(host.includes('Settings.Environment_(store, card, false)'));
 });
+
+test('all seven pages render with a synthetic NightFox profile and escape log text',()=>{
+ const elements=new Map();
+ function el(id){if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',className:'',hidden:false,disabled:false,scrollTop:0,dataset:{},classList:{toggle(){}},querySelectorAll(){return[]},contains(){return false},setAttribute(){},removeAttribute(){}});return elements.get(id);}
+ const routes=['home','setup','graphics','mfg','performance','system','diagnostics'];
+ const navs=routes.map(page=>({...el('nav-'+page),dataset:{page},textContent:page}));
+ let received,posted=[];
+ const document={getElementById:el,querySelectorAll:q=>q==='#nav button'?navs:[],querySelector:()=>el('refresh'),documentElement:{dataset:{}},addEventListener(){},activeElement:null};
+ const window={chrome:{webview:{addEventListener:(name,fn)=>received=fn,postMessage:msg=>posted.push(JSON.parse(msg))}}};
+ const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send};';
+ const ui=new Function('document','window','setTimeout',code)(document,window,()=>0);
+ const option=(key,section,values,selected)=>({key,label:key,section,values,selected,names:values,live:false,hint:'test',enabled:true});
+ const fixture={version:'test',engine:true,enginePath:'nightfox-engine.exe',gpu:'RTX 2070',vram:8,legacyRtx:true,game:'D:/game',gameReady:true,streamline:'D:/streamline',cache:'D:/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Ready',extra:'',busy:false,diagnosticBusy:false,logDir:'D:/logs',installLog:'OK',testLog:'not run',gameLog:'<script>test</script>',options:[option('framegen',1,['0','1','3','4','5','6'],'6'),option('dlss',0,['off','balanced'],'balanced'),option('fps',2,['title','60'],'title'),option('profile',3,['1','2'],'1')]};
+ received({data:JSON.stringify({type:'state',data:fixture})});
+ for(const page of routes){ui.nav(page);assert.ok(el('page').innerHTML.length>100,page);assert.ok(!el('page').innerHTML.includes('<script>test</script>'),page);}
+ ui.nav('diagnostics');assert.ok(el('page').innerHTML.includes('&lt;script&gt;test&lt;/script&gt;'));
+ ui.nav('mfg');assert.ok(el('page').innerHTML.includes('data-mult="6"'));assert.ok(el('page').innerHTML.includes('GPU-Test starten'));
+ ui.send('option','framegen','6');assert.deepEqual(posted.at(-1),{action:'option',key:'framegen',value:'6'});
+ received({data:JSON.stringify({type:'state',data:{...fixture,busy:true,diagnosticBusy:true}})});assert.ok(!el('cancel-test').hidden);
+ received({data:JSON.stringify({type:'state',data:fixture})});assert.ok(el('cancel-test').hidden);
+});
