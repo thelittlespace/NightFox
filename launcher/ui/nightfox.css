@@ -120,3 +120,6 @@ textarea { width:100%; min-height:120px; padding:11px; border:1px solid #4d4965;
   .launchbar { position:sticky; bottom:0; }
 }
 @media(prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important; scroll-behavior:auto!important; } }
+
+/* Small detail disclosure follows the actual setting rather than a second column. */
+.option details summary{color:var(--muted);font-size:11px}.option details[open] summary{color:var(--accent)}

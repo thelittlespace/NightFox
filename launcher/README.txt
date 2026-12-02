@@ -106,3 +106,9 @@ the game. GPU-Test starten runs the strict 1920x1080 probe for the selected mult
 and method. A pass refers only to the synthetic test, not gameplay. Logs are local:
 %LOCALAPPDATA%\NightFox\logs\get-mfg.log and mfg-test.log. In game, Backspace opens
 the mod menu; use Follow game for the launcher multiplier.
+
+Desktop navigation: the center page scrolls independently of the navigation and
+Play bar. Use mouse wheel, scrollbar or focus the page and use Page Down. Each
+page remembers its scroll position and expanded details when you switch pages.
+The Diagnose page shows one selectable log at a time; it is a bounded excerpt.
+The MFG Control Center separates setup, the saved multiplier and the GPU test.

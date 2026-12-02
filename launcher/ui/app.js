@@ -2,23 +2,43 @@
 // A single local runtime. The native host is authoritative for all actions.
 const bridge=window.chrome?.webview;
 const pages={home:['Launcher','Deine Runtime. Ein klarer Start.','home'],setup:['Einrichtung','Spielpfad, Runtime und NVIDIA Streamline verwalten.','setup'],graphics:['Grafik','Auflösung, Darstellung und DLSS.','system'],mfg:['Frame Generation','MFG Unlocker, Ladeweg und tatsächliche Ausgabe prüfen.','profiles'],performance:['Leistung','Rendering, Videospeicher und Bildqualität.','live'],system:['System & Profile','Spielerprofile, Prozesspriorität und erweiterte Optionen.','settings'],diagnostics:['Diagnose','Lokale Protokolle, Installation und GPU-Test.','logs']};
-const state={page:'home',data:null,pending:false,draftExtra:null,scrollByPage:Object.create(null),logTab:'game',renderedPage:''};
+const state={page:'home',data:null,pending:false,draftExtra:null,scrollByPage:Object.create(null),presentationByPage:Object.create(null),logScroll:Object.create(null),logTab:'game',renderedPage:''};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));}
 function btn(action,label,icon='',primary=false,disabled=false){return '<button data-action="'+esc(action)+'" class="'+(primary?'primary':'quiet')+'" '+(disabled?'disabled':'')+'>'+(icon?nebulaIcon(icon):'')+esc(label)+'</button>';}
-function nav(page){const next=Object.hasOwn(pages,page)?page:'home';if(next!==state.page)state.scrollByPage[state.page]=$('main').scrollTop;state.page=next;document.documentElement.dataset.page=next;render();}
+function pageScroller(){return window.innerHeight<=300&&document.scrollingElement?document.scrollingElement:$('main');}
+function saveLogScroll(){const log=$('log-view');if(state.page==='diagnostics'&&log)state.logScroll[state.logTab]=log.scrollTop;}
+function nav(page){const next=Object.hasOwn(pages,page)?page:'home';if(next!==state.page){state.scrollByPage[state.page]=pageScroller().scrollTop;saveLogScroll();const presentation=captureRenderState($('page'),state);if(presentation)state.presentationByPage[state.page]={...presentation,focus:null};}state.page=next;document.documentElement.dataset.page=next;render();}
 function send(action,key='',value=''){if(!bridge||state.pending)return;state.pending=true;setBusy();try{bridge.postMessage(JSON.stringify({action,key,value}));}catch(error){state.pending=false;setBusy();$('status').textContent='Lokale Verbindung fehlgeschlagen: '+String(error);}}
 function setBusy(){const d=state.data,active=state.pending||d?.busy;document.querySelectorAll('#page button[data-action],#page button[data-mult],#page button[data-fg-choice],#page select,#page textarea').forEach(el=>{if(!Object.hasOwn(el.dataset,'baseDisabled'))el.dataset.baseDisabled=el.disabled?'1':'0';const allowed=d?.diagnosticBusy&&!state.pending&&['logs','proxy-logs','refresh'].includes(el.dataset.action);el.disabled=el.dataset.baseDisabled==='1'||!!(active&&!allowed);});const refresh=document.querySelector('.topbar [data-action=refresh]');if(refresh)refresh.disabled=state.pending;const cancel=$('cancel-test');cancel.hidden=!d?.diagnosticBusy;cancel.disabled=state.pending;$('play').disabled=!d?.engine||!!active;}
 function row(label,value,cls=''){return '<div class="checkrow"><span>'+esc(label)+'</span><span class="checkstate '+cls+'">'+esc(value)+'</span></div>';}
 function metric(label,value,cls=''){return '<div class="metric"><small>'+esc(label)+'</small><strong class="'+cls+'">'+esc(value)+'</strong></div>';}
 function pathCard(title,path,action,desc){return '<div class="panel"><div class="pathrow"><div><h2>'+esc(title)+'</h2><p>'+esc(desc)+'</p></div>'+btn(action,'Auswählen','setup')+'</div><div class="path">'+esc(path||'Nicht eingerichtet')+'</div></div>';}
 const labels={resolution:'Auflösung',display:'Anzeigemodus',dlss:'DLSS-Upscaling',mfg_unlocker:'MFG Unlocker',mfg_loader:'Lademethode',framegen:'Frame Generation',fps:'Render-Bildrate',vram:'VRAM-Budget',textures:'Texturen',water:'Wasserdarstellung',ambient:'Indirektes Licht',profile:'Spielerprofil',priority:'Prozesspriorität',build:'Engine-Build',log:'Protokollierung'};
-function option(o){return '<div class="option"><div><label for="opt-'+esc(o.key)+'">'+esc(labels[o.key]||o.label)+'</label><small>'+(o.live?'Sofort wirksam':'Beim nächsten Start')+'</small></div><select id="opt-'+esc(o.key)+'" data-option="'+esc(o.key)+'" '+(!o.enabled?'disabled':'')+'>'+o.values.map((v,i)=>'<option value="'+esc(v)+'" '+(v===o.selected?'selected':'')+'>'+esc(o.names[i])+'</option>').join('')+'</select><details id="detail-'+esc(o.key)+'"><summary>Beschreibung</summary><p>'+esc(o.hint)+'</p></details></div>';}
+const choiceLabels={
+ resolution:{1080:'1080p · Series S',1440:'1440p · Series X',3440:'3440 × 1440 · Ultrawide','4k':'4K · Series X'},
+ display:{fullscreen:'Vollbild (randlos)',borderless:'Randloses Fenster',windowed:'Fenster'},
+ dlss:{off:'Aus',dlaa:'DLAA · native Auflösung',quality:'Qualität',balanced:'Ausgewogen',performance:'Leistung'},
+ mfg_unlocker:{'0':'Aus','1':'Aktiv (experimentell)'},mfg_loader:{winmm:'WinMM-Proxy',direct:'Direkte DLL-Ladung'},
+ fps:{title:'30 FPS · nativ','40':'40 FPS · experimentell','60':'60 FPS · experimentell'},
+ vram:{auto:'Automatisch'},textures:{auto:'Automatisch',sharp:'Hohe Details',ondemand:'Details bei Bedarf'},
+ water:{light:'Mit Beleuchtung',nopatches:'Ohne dunkle Stellen'},
+ priority:{normal:'Normal',above:'Über normal',high:'Hoch'},build:{release:'Release',diag:'Diagnose'},
+ log:{full:'Vollständig',warn:'Nur Warnungen'}
+};
+const explanations={
+ resolution:'Ausgabeauflösung und Konsolenprofil.',display:'Darstellung des Spielfensters.',dlss:'Renderauflösung und Upscaling auf NVIDIA RTX.',
+ mfg_unlocker:'Optionale Mod für GeForce RTX 20/30.',mfg_loader:'WinMM oder direkte DLL-Ladung.',fps:'Zielrate vor Frame Generation.',
+ vram:'Videospeicherbudget der Engine.',textures:'Texturdetails und Speicherbedarf.',water:'Beleuchtung und Leistungsbedarf des Wassers.',
+ ambient:'Helligkeit des indirekten Lichts.',profile:'Separater Spielstand und Einstellungen.',priority:'Windows-Prozessplanung.',
+ build:'Normaler oder optionaler Diagnose-Build.',log:'Detailgrad der lokalen Protokolle.'
+};
+function option(o){return '<div class="option"><div><label for="opt-'+esc(o.key)+'">'+esc(labels[o.key]||o.label)+'</label><small>'+esc(explanations[o.key]||'')+'</small></div><select id="opt-'+esc(o.key)+'" data-option="'+esc(o.key)+'" '+(!o.enabled?'disabled':'')+'>'+o.values.map((v,i)=>'<option value="'+esc(v)+'" '+(v===o.selected?'selected':'')+'>'+esc(choiceLabels[o.key]?.[v]||o.names[i])+'</option>').join('')+'</select><details id="detail-'+esc(o.key)+'"><summary>'+esc(o.live?'Sofort wirksam':'Neustart erforderlich')+' · Technische Details (EN)</summary><p>'+esc(o.hint)+'</p></details></div>';}
 function opts(section){return state.data.options.filter(o=>o.section===section);}
 function optPanel(section,title){return '<div class="panel"><h2>'+esc(title)+'</h2>'+opts(section).map(option).join('')+'</div>';}
 function readyRows(d){return row('NightFox-Engine',d.engine?'Vorhanden':'Fehlt',d.engine?'good':'warn')+row('Spiel',d.gameReady?'Eingerichtet':'Nicht eingerichtet',d.gameReady?'good':'warn')+row('Streamline',d.streamline?'Gefunden':'Optional für DLSS',d.streamline?'good':'')+row('GPU-Scheduling (HAGS)',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn');}
 function render(){
- const d=state.data,root=$('page'),scope=captureRenderState(root,state),same=state.renderedPage===state.page,scroll=same?$('main').scrollTop:(state.scrollByPage[state.page]||0);
+ const d=state.data,root=$('page'),current=captureRenderState(root,state),same=state.renderedPage===state.page,scope=same?current:state.presentationByPage[state.page],scroll=same?pageScroller().scrollTop:(state.scrollByPage[state.page]||0);if(same)saveLogScroll();
  const [heading,sub]=pages[state.page];$('heading').textContent=heading;$('crumb').textContent=heading.toUpperCase();$('subtitle').textContent=sub;
  for(const n of document.querySelectorAll('#nav button')){const active=n.dataset.page===state.page;n.classList.toggle('active',active);if(active)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');}
  if(!d)return;
@@ -47,12 +67,12 @@ function render(){
   if(d.mfgMissing&&d.streamline&&!d.dlssOff)pendingReasons.push('SDK prüfen: '+d.mfgMissing);
   if(legacy&&!active)pendingReasons.push('Unlocker aktivieren');
   if(legacy&&active&&!d.canTest&&pendingReasons.length===0)pendingReasons.push('DLSS-Multiplikator wählen');
-  const requested=d.mfgRequest||'Aus';
-  const verified=d.testState==='Bestanden'&&requested!=='Aus';
+  const requested=legacy?(d.mfgRequest||'Aus'):(d.framegen||'Aus');
+  const verified=legacy&&d.testState==='Bestanden'&&requested!=='Aus';
   const alternative=[['0','Aus'],['fsr','AMD FSR 3 · 2×'],['lossless','Lossless Scaling']];
   const modOptions=opts(1).filter(o=>o.key!=='framegen');
   body='<div class="panel"><div class="mfg-head"><div><span class="eyebrow">FRAME GENERATION</span><h2>MFG Control Center</h2><p>Mod, Multiplikator und Diagnose getrennt verwalten.</p></div><span class="mfg-state '+(verified?'good':'')+'">'+esc(verified?'GPU-Test bestanden':legacy?'Experimentell':'GPU-abhängig')+'</span></div>'+
-    '<div class="metrics">'+metric('Anforderung',requested)+metric('Unlocker',legacy?d.installState:'Nicht benötigt',legacy&&d.installState==='Verifiziert'?'good':'')+metric('GPU-Test',d.testState||'Nicht geprüft',verified?'good':'')+'</div></div>'+
+    '<div class="metrics">'+metric('Anforderung',requested)+metric('Unlocker',legacy?d.installState:'Nicht benötigt',legacy&&d.installState==='Verifiziert'?'good':'')+metric('GPU-Test',legacy?(d.testState||'Nicht geprüft'):'Nur Legacy-RTX',verified?'good':'')+'</div></div>'+
     '<div class="mfg-layout"><div class="panel"><h2>Konfiguration</h2><p>Änderungen werden gespeichert und beim nächsten Spielstart angewendet.</p>'+
     modOptions.map(option).join('')+
     '<div class="mfg-label">DLSS Frame Generation</div>'+
@@ -65,8 +85,8 @@ function render(){
     row('DLSS',d.dlssOff?'Aus':'Aktiviert',d.dlssOff?'warn':'good')+
     row('HAGS',d.hags===1?'Aktiv':d.hags===0?'Aus':'Nicht ermittelt',d.hags===1?'good':'warn')+
     row('SDK-Plugins',!d.streamline||d.dlssOff?'Nicht geprüft':d.mfgMissing||'Vorhanden',d.streamline&&!d.dlssOff&&!d.mfgMissing?'good':'')+
-    (pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':'')+
-    '<div class="actions">'+btn('install-mfg','Installieren / prüfen','download',false,!legacy||!active||!d.engine||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.hags===0||d.busy)+'<button data-page="diagnostics">Protokolle</button></div></div></div>'+
+    (legacy&&pendingReasons.length?'<div class="callout warning"><strong>Vor dem MFG-Test:</strong> '+esc(pendingReasons.join(' · '))+'</div>':'')+
+    '<div class="actions">'+(legacy?btn('install-mfg','Installieren / prüfen','download',false,!active||!d.engine||d.busy)+btn('test-mfg','GPU-Test starten','live',true,!d.canTest||d.hags===0||d.busy):'')+'<button data-page="diagnostics">Protokolle</button></div></div></div>'+
     '<div class="panel"><h2>Hinweise</h2><p>Ein ausgewählter Multiplikator ist keine FPS-Messung. Ein bestandener Test gilt nur für die Testszene und das aktuelle Profil.</p>'+
     (legacy?'<p class="smallnote">WinMM ist der dokumentierte Proxy-Ladeweg; Direct bleibt als Alternative verfügbar. Im Spiel mit Backspace das Mod-Menü öffnen und „Follow game“ auswählen. Die Mod ist nicht von NVIDIA unterstützt.</p>':'<p class="smallnote">Die Legacy-Mod ist ausschließlich für erkannte GeForce RTX 20/30 vorgesehen.</p>')+'</div>';
  }else if(state.page==='performance'){body=optPanel(2,'Rendering & Speicher');}
@@ -79,11 +99,12 @@ function render(){
  }
 
  if(!same||state.lastBody!==body){root.innerHTML=body;state.lastBody=body;restoreRenderState(root,state,scope);}
- state.renderedPage=state.page;$('main').scrollTop=scroll;
+ state.renderedPage=state.page;pageScroller().scrollTop=scroll;
+ if(state.page==='diagnostics'&&$('log-view'))$('log-view').scrollTop=state.logScroll[state.logTab]||0;
  setBusy();
 }
 for(const el of document.querySelectorAll('#nav button')){const key=el.dataset.page;const text=el.textContent;el.setAttribute('aria-label',text);el.title=text;el.innerHTML=nebulaIcon(pages[key][2])+'<span class="navtext">'+esc(text)+'</span>';}
-document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){if(['game','install','test'].includes(el.dataset.log)){state.logTab=el.dataset.log;render();}return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,'',action==='save-extra'?$('extra')?.value||'':'');}});
+document.addEventListener('click',e=>{const el=e.target.closest('button');if(!el||el.disabled)return;if(el.dataset.page){nav(el.dataset.page);return;}if(el.dataset.log){if(['game','install','test'].includes(el.dataset.log)){saveLogScroll();state.logTab=el.dataset.log;state.renderedPage='';state.scrollByPage[state.page]=pageScroller().scrollTop;render();}return;}if(el.dataset.fgChoice){send('option','framegen',el.dataset.fgChoice);return;}if(el.dataset.mult){send('option','framegen',el.dataset.mult==='2'?'1':el.dataset.mult);return;}if(el.dataset.action){const action=el.dataset.action;send(action,'',action==='save-extra'?$('extra')?.value||'':'');}});
 document.addEventListener('input',e=>{if(e.target.id==='extra')state.draftExtra=e.target.value;});
 document.addEventListener('change',e=>{const el=e.target.closest('select[data-option]');if(el)send('option',el.dataset.option,el.value);});
 if(bridge){bridge.addEventListener('message',e=>{try{const message=typeof e.data==='string'?JSON.parse(e.data):e.data;if(message.type==='state'){state.pending=false;state.data=message.data;if(state.draftExtra===state.data.extra)state.draftExtra=null;render();}else if(message.type==='error'){state.pending=false;$('toast').textContent=message.message;$('toast').hidden=false;render();setTimeout(()=>$('toast').hidden=true,7000);}}catch(error){$('status').textContent='Oberflächenfehler: '+String(error);}});bridge.postMessage(JSON.stringify({action:'ready',key:'',value:''}));}
