@@ -50,7 +50,7 @@ test('all seven pages render with a synthetic NightFox profile and escape log te
  let received,posted=[];
  const document={getElementById:el,querySelectorAll:q=>q==='#nav button'?navs:[],querySelector:()=>el('refresh'),documentElement:{dataset:{}},addEventListener(){},activeElement:null};
  const window={chrome:{webview:{addEventListener:(name,fn)=>received=fn,postMessage:msg=>posted.push(JSON.parse(msg))}}};
- const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send};';
+ const code=['icons.js','render-state.js','app.js'].map(name=>read('launcher/ui/'+name)).join('\n')+'\nreturn {state,nav,render,send,discardExtra,openLog};';
  const ui=new Function('document','window','setTimeout',code)(document,window,()=>0);
  const option=(key,section,values,selected)=>({key,label:key,section,values,selected,names:values,live:false,hint:'test',enabled:true});
  const fixture={version:'test',engine:true,enginePath:'nightfox-engine.exe',gpu:'RTX 2070',vram:8,legacyRtx:true,game:'D:/game',gameReady:true,streamline:'D:/streamline',cache:'D:/cache',hags:1,mfgEnabled:true,mfgRequest:'6x',mfgMissing:null,canTest:true,dlssOff:false,loader:'WinMM',resolution:'1080p',dlss:'Balanced',framegen:'6x',profile:'1',installState:'Verifiziert',testState:'Nicht geprüft',status:'Ready',extra:'',busy:false,diagnosticBusy:false,logDir:'D:/logs',installLog:'OK',testLog:'not run',gameLog:'<script>test</script>',options:[option('framegen',1,['0','1','3','4','5','6'],'6'),option('dlss',0,['off','balanced'],'balanced'),option('fps',2,['title','60'],'title'),option('profile',3,['1','2'],'1')]};
@@ -61,6 +61,13 @@ test('all seven pages render with a synthetic NightFox profile and escape log te
  ui.send('option','framegen','6');assert.deepEqual(posted.at(-1),{action:'option',key:'framegen',value:'6'});
  received({data:JSON.stringify({type:'state',data:{...fixture,busy:true,diagnosticBusy:true}})});assert.ok(!el('cancel-test').hidden);
  received({data:JSON.stringify({type:'state',data:fixture})});assert.ok(el('cancel-test').hidden);
+ ui.nav('system');el('extra').value='UNSAVED=1';ui.state.draftExtra='UNSAVED=1';ui.discardExtra();
+ assert.ok(el('extra').value==='');assert.ok(ui.state.draftExtra===null);
+ received({data:JSON.stringify({type:'state',data:{...fixture,probe:{requested:6,accepted:6,matched:38,status:'0x0'},testState:'Bestanden'}})});
+ ui.nav('mfg');assert.ok(el('page').innerHTML.includes('38 / min. 30'));assert.ok(el('page').innerHTML.includes('data-log-link="test"'));
+ ui.openLog('test');assert.ok(ui.state.page==='diagnostics'&&ui.state.logTab==='test');assert.ok(el('page').innerHTML.includes('not run'));
+ received({data:JSON.stringify({type:'state',data:{...fixture,framegenProblem:'Missing SDK'}})});
+ ui.nav('home');const before=posted.length;ui.send('play');assert.ok(ui.state.page==='mfg'&&posted.length===before);
 });
 
 test('page scroller is bounded and navigation restores scroll position',()=>{

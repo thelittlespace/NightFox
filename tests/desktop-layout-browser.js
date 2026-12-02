@@ -68,6 +68,7 @@ async function browserTest(child,fixture){
     doc.scrollTop=doc.scrollHeight;assert(doc.scrollTop>0,label+' document did not scroll');
     assert(footer.getBoundingClientRect().bottom<=height+1,label+' fallback footer inaccessible');
    }
+   w.nav('system');const editor=d.getElementById('extra');editor.value='UNSAVED=1';editor.dispatchEvent(new w.Event('input',{bubbles:true}));d.querySelector('[data-discard-extra]').click();assert(d.getElementById('extra').value==='',label+' discard left stale text');
    w.nav('diagnostics');const log=d.getElementById('log-view');
    assert(log.textContent.includes('<script>not executable</'+'script>'),label+' log text missing');
    assert(!log.querySelector('script'),label+' unescaped log');
