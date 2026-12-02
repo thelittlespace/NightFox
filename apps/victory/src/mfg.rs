@@ -67,6 +67,27 @@ pub(crate) fn load_if_requested(asked: &Asked, probe: bool) -> Result<bool> {
     for file in ["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"] {
         anyhow::ensure!(asked.dir.join(file).is_file(), "MFG Unlocker requires {file} in {}", asked.dir.display());
     }
+    if enabled("VICTORY_MFG_WINMM_PROXY") {
+        let exe = std::env::current_exe().context("locating WinMM proxy engine")?;
+        let root = directory()?.parent().and_then(|p| p.parent())
+            .context("locating NightFox data directory")?.join("mfg-proxy").join(VERSION);
+        let root = root.canonicalize().context("WinMM proxy runtime has not been prepared by the launcher")?;
+        let dll = exe.with_file_name("winmm.dll");
+        let actual = dll.canonicalize().context("verified local WinMM proxy is missing")?;
+        anyhow::ensure!(actual.starts_with(&root), "WinMM proxy must be in the managed NightFox runtime folder");
+        // Compare with the verified installer cache as a second integrity check
+        // before marking the feature available. Use the ordinary path from
+        // current_exe for GetModuleHandleW, not the extended canonical path.
+        let cached = directory()?.join("MFGUnlocker.dll");
+        anyhow::ensure!(std::fs::read(&actual).context("reading local WinMM proxy")?
+            == std::fs::read(&cached).context("reading verified MFG cache")?,
+            "Local WinMM proxy differs from the verified MFG cache");
+        victory_hle::streamline::adopt_mfg_winmm_proxy(&dll).map_err(anyhow::Error::msg)?;
+        println!("MFG Unlocker loaded through WinMM proxy ({}). Backspace opens its menu; use Follow game for launcher multipliers, or choose the multiplier in the mod menu.", actual.display());
+        return Ok(true);
+    }
+    let local_proxy = std::env::current_exe()?.with_file_name("winmm.dll");
+    anyhow::ensure!(!local_proxy.is_file(), "Local winmm.dll is present; refusing a second MFG DLL. Use managed WinMM mode or back up the manual proxy while the program is closed.");
     warn_proxy_mods();
     let dll = get_mfg()?;
     victory_hle::streamline::load_mfg_unlocker(&dll).map_err(anyhow::Error::msg)?;

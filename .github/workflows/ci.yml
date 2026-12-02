@@ -5,7 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main, feature/nightfox-branding, feature/launcher-redesign]
+    branches: [main, feature/nightfox-branding, feature/launcher-redesign, feature/mfg-winmm-proxy]
 
 permissions:
   contents: read
