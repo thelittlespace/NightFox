@@ -39,7 +39,7 @@ namespace NightFox
                             }
                     }
                 }
-                Assert(counts[0] == 3 && counts[1] == 2 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
+                Assert(counts[0] == 3 && counts[1] == 3 && counts[2] == 5 && counts[3] == 4, "Settings lost or miscategorized");
             }
         }
 
@@ -111,6 +111,40 @@ namespace NightFox
             }
         }
 
+        static void CheckProxy()
+        {
+            Store store = new Store();
+            Dictionary<string, string> env = new Dictionary<string, string>();
+            foreach (string key in new string[] { "VICTORY_MFG_UNLOCKER", "VICTORY_DLSS", "VICTORY_FRAMEGEN", "VICTORY_THIN" })
+                env[key] = "1";
+            Assert(MfgProxy.Use(store, env), "WinMM should be the default MFG load method");
+            store.Set("mfg_loader", "direct");
+            Assert(!MfgProxy.Use(store, env), "Direct mode must not stage WinMM");
+            store.Set("mfg_loader", "winmm");
+            env["VICTORY_FSR_FRAMEGEN"] = "1";
+            Assert(!MfgProxy.Use(store, env), "FSR must not stage WinMM");
+            env.Remove("VICTORY_FSR_FRAMEGEN"); env.Remove("VICTORY_FRAMEGEN");
+            Assert(!MfgProxy.Use(store, env), "Plain DLSS must not stage WinMM");
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nightfox-proxy-test-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string from = System.IO.Path.Combine(dir, "fixture.txt");
+                string to = System.IO.Path.Combine(dir, "copy.txt");
+                System.IO.File.WriteAllText(from, "synthetic fixture only");
+                string hash = MfgProxy.Sha256(from);
+                MfgProxy.CopyVerified(from, to, hash);
+                MfgProxy.CopyVerified(from, to, hash);
+                Assert(MfgProxy.Sha256(to) == hash, "Verified copy mismatch");
+                System.IO.File.WriteAllText(to, "unrelated file");
+                bool refused = false;
+                try { MfgProxy.CopyVerified(from, to, hash); }
+                catch (System.IO.IOException) { refused = true; }
+                Assert(refused && System.IO.File.ReadAllText(to) == "unrelated file", "Existing foreign file was overwritten");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
         [STAThread]
         static int Main()
         {
@@ -118,6 +152,7 @@ namespace NightFox
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             CheckOptions();
+            CheckProxy();
             CheckCard();
             CheckShell();
             Console.WriteLine("NightFox launcher layout smoke tests passed at " + Scaling.Dpi + " DPI.");

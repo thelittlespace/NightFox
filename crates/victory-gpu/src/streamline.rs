@@ -785,6 +785,40 @@ pub fn load_mfg_unlocker(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Adopt the already-loaded, verified local WinMM proxy. Do not load a
+/// second copy of MFG Unlocker: Windows must have loaded this supported
+/// proxy filename through the engine's normal imports before main.
+pub fn adopt_mfg_winmm_proxy(path: &Path) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetModuleFileNameW};
+    if SL.get().is_some() {
+        return Err("WinMM MFG proxy must be present before Streamline initialization".into());
+    }
+    let path = std::path::absolute(path).map_err(|why| why.to_string())?;
+    let name = wide(&path);
+    // SAFETY: NUL-terminated absolute path. This borrows an existing module;
+    // it does not search for or load a DLL and does not change its refcount.
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return Err("The local winmm.dll was not loaded by Windows. The WinMM method cannot be used; select Direct DLL loading instead.".into());
+    }
+    let mut buffer = vec![0u16; 32768];
+    // SAFETY: valid module and writable UTF-16 buffer.
+    let len = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err("Could not identify the loaded WinMM proxy".into());
+    }
+    use std::os::windows::ffi::OsStringExt;
+    let loaded = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    let expected = path.canonicalize().map_err(|why| why.to_string())?;
+    let actual = loaded.canonicalize().map_err(|why| why.to_string())?;
+    if actual != expected {
+        return Err("Windows loaded a different WinMM module; refusing MFG proxy mode".into());
+    }
+    MFG_LOADED.store(true, Release);
+    tracing::info!(dll = %actual.display(), "MFG Unlocker: WinMM proxy loaded by Windows (third-party mod, not NVIDIA support)");
+    Ok(())
+}
+
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str().encode_wide().chain([0]).collect()

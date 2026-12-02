@@ -127,7 +127,10 @@ pub fn run(
     let asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
     if execute {
         // After the previous process has exited but before any device or Streamline.
-        if let Err(why) = crate::mfg::load_if_requested(&asked, false) {
+        let loaded = crate::mfg::load_if_requested(&asked, false);
+        if crate::mfg::enabled("VICTORY_MFG_WINMM_PROXY") {
+            anyhow::ensure!(loaded?, "WinMM proxy was requested but its MFG prerequisites were not met");
+        } else if let Err(why) = loaded {
             eprintln!("MFG Unlocker unavailable: {why:#}. Continuing with native graphics support only.");
         }
         crate::load_mods();

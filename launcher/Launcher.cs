@@ -480,6 +480,10 @@ namespace NightFox
                     new string[] { "0", "1" },
                     new string[] { "Off", "On (RTX 20/30, third-party mod)" },
                     "Experimental mod from github.com/dashdogy/MFG-Unlocker. Downloaded and SHA-256 checked at Play with DLSS Frame Generation selected. Not supported by NVIDIA. Choose Follow game in the mod menu. Turn off and restart if unstable. No driver files are changed."),
+                new Opt("mfg_loader", "MFG loading method", false, "winmm",
+                    new string[] { "winmm", "direct" },
+                    new string[] { "WinMM proxy (community guide)", "Direct DLL loading (previous method)" },
+                    "WinMM: the verified MFG Unlocker is placed as winmm.dll beside an isolated copy of the NightFox engine, as in the community guide and official mod documentation. Only used when DLSS Frame Generation and MFG are enabled. The ordinary launcher and engine folder are left unchanged. Direct uses the previous explicit DLL-loading method. Restart to change the method."),
                 new Opt("framegen", "Frame Generation", false, "0",
                     card.Rtx50 || card.LegacyRtx ? new string[] { "0", "1", "3", "4", "5", "6", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
                     card.LegacyRtx
@@ -1504,7 +1508,7 @@ namespace NightFox
             switch (key)
             {
                 case "resolution": case "display": case "dlss": return Graphics;
-                case "mfg_unlocker": case "framegen": return FrameGeneration;
+                case "mfg_unlocker": case "mfg_loader": case "framegen": return FrameGeneration;
                 case "fps": case "vram": case "textures": case "water": case "ambient": return Performance;
                 default: return System;
             }
@@ -1518,6 +1522,7 @@ namespace NightFox
                 case "display": return "Fullscreen, borderless or windowed.";
                 case "dlss": return "Upscale a smaller render on NVIDIA RTX.";
                 case "mfg_unlocker": return "Optional third-party mod for GeForce RTX 20/30.";
+                case "mfg_loader": return "Choose the WinMM proxy or the previous direct loader.";
                 case "framegen": return "Select DLSS MFG, FSR 3 or Lossless Scaling.";
                 case "fps": return "Base rendering rate, before generated frames.";
                 case "vram": return "Video memory budget.";
@@ -1578,7 +1583,7 @@ namespace NightFox
                 Controls.Add(page);
             }
             // Render in a deliberate order, independent of the inherited array.
-            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
+            string[] order = { "resolution", "display", "dlss", "mfg_unlocker", "mfg_loader", "framegen", "fps", "vram", "textures", "water", "ambient", "profile", "priority", "build", "log" };
             HashSet<string> added = new HashSet<string>();
             foreach (string key in order)
                 foreach (Opt o in options)
@@ -1627,6 +1632,7 @@ namespace NightFox
             bool dlss = Settings.DlssUsable(store, card);
             boxes["dlss"].Enabled = dlss;
             boxes["mfg_unlocker"].Enabled = card.LegacyRtx;
+            boxes["mfg_loader"].Enabled = card.LegacyRtx && store.Get("mfg_unlocker", "0") == "1";
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
@@ -1644,7 +1650,8 @@ namespace NightFox
                 else if (!Settings.IsDlssFg(fg))
                     fgReadiness.Text = "Unlocker enabled in settings. Select a DLSS frame generation multiplier (2x-6x) to use it.";
                 else
-                    fgReadiness.Text = "Saved MFG request: " + (fg == "1" ? "2" : fg) + "x. Applied output depends on the runtime; restart the game to test.";
+                    fgReadiness.Text = "Saved MFG request: " + (fg == "1" ? "2" : fg) + "x via " +
+                        (store.Get("mfg_loader", "winmm") == "winmm" ? "WinMM proxy" : "direct loading") + ". Applied output depends on the runtime.";
             }
             else fgReadiness.Text = "Available choices depend on your GPU. Multipliers are requests, not a guarantee of generated output.";
             filling = false;
@@ -2082,6 +2089,83 @@ namespace NightFox
         public void Refill() { panel.Fill(); Count(); }
     }
 
+    // The community WinMM installation is deliberately isolated from the
+    // normal executable directory. Only a selected MFG gameplay run uses it.
+    // The mod is downloaded/verified by the existing get-mfg command.
+    static class MfgProxy
+    {
+        const string Digest = "A9B1C01727FA72763BEF8F604E44EC165CE1C98272DE00719572B766A11CF28F";
+        public static readonly string Root = Path.Combine(Store.Dir, "mfg-proxy", "v1.7.2");
+
+        public static bool Use(Store store, Dictionary<string, string> env)
+        {
+            return Settings.NeedsMfg(env) && store.Get("mfg_loader", "winmm") == "winmm";
+        }
+
+        public static string Sha256(string path)
+        {
+            using (FileStream stream = File.OpenRead(path))
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+        }
+
+        // Refuse to overwrite any existing file with different contents.
+        // Publish only a fully copied and verified file on the same volume.
+        public static void CopyVerified(string source, string destination, string expected)
+        {
+            if (File.Exists(destination))
+            {
+                if (!string.Equals(Sha256(destination), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Unexpected file in MFG proxy runtime: " + destination + ". No file was overwritten.");
+                return;
+            }
+            string temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(source, temp, false);
+                if (!string.Equals(Sha256(temp), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("MFG proxy runtime copy failed SHA-256: " + source);
+                File.Move(temp, destination);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        public static string Prepare(string engine, string originalDirectory)
+        {
+            string dll = Path.Combine(Store.Dir, "mfg-unlocker", "v1.7.2", "MFGUnlocker.dll");
+            if (!File.Exists(dll) || !string.Equals(Sha256(dll), Digest, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Verified MFG Unlocker is missing or changed; run get-mfg again.");
+            string engineHash = Sha256(engine);
+            string d3d12 = Path.Combine(originalDirectory, "D3D12");
+            string[] names = { "D3D12Core.dll", "d3d12SDKLayers.dll" };
+            string[] hashes = new string[names.Length];
+            // Distinct immutable runtime per engine and optional Agility SDK version.
+            string identity = engineHash + "|" + Path.GetFullPath(originalDirectory);
+            for (int i = 0; i < names.Length; i++)
+            {
+                string source = Path.Combine(d3d12, names[i]);
+                hashes[i] = File.Exists(source) ? Sha256(source) : "";
+                identity += "|" + hashes[i];
+            }
+            string key;
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+                key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", "");
+            string dir = Path.Combine(Root, key.Substring(0, 32));
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, Path.GetFileName(engine));
+            CopyVerified(engine, target, engineHash);
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (hashes[i].Length == 0) continue;
+                string dest = Path.Combine(dir, "D3D12");
+                Directory.CreateDirectory(dest);
+                CopyVerified(Path.Combine(d3d12, names[i]), Path.Combine(dest, names[i]), hashes[i]);
+            }
+            CopyVerified(dll, Path.Combine(dir, "winmm.dll"), Digest);
+            return target;
+        }
+    }
+
     class MainForm : ResponsiveForm
     {
         readonly Store store = Store.Load();
@@ -2186,6 +2270,11 @@ namespace NightFox
             {
                 try { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); }
                 catch (Exception ex) { status.Text = "Could not open logs: " + ex.Message; }
+            });
+            shell.AddTool("MFG proxy logs", delegate
+            {
+                try { Directory.CreateDirectory(MfgProxy.Root); Process.Start("explorer.exe", "\"" + MfgProxy.Root + "\""); }
+                catch (Exception ex) { status.Text = "Could not open MFG proxy folder: " + ex.Message; }
             });
             shell.AddTool("Desktop shortcut", delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; });
             shell.AddTool("About NightFox", delegate { Theme.About(this); });
@@ -2425,6 +2514,11 @@ namespace NightFox
             store.Set("extra", extraBox.Text.Replace("\r", ""));
             store.Save();
             if (!File.Exists(Victory)) { status.Text = "nightfox-engine.exe is not beside this launcher."; return; }
+            if (File.Exists(Path.Combine(here, "winmm.dll")))
+            {
+                MessageBox.Show(this, "A winmm.dll is already beside the normal NightFox engine. Close NightFox and move that manually installed proxy to a backup before using the managed MFG options. NightFox will not remove or overwrite it.", "MFG Unlocker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe)) { PickGame(); exe = store.Get("game_exe", ""); if (exe.Length == 0 || !File.Exists(exe)) return; }
             string memory = MemoryCheck.Warning();
@@ -2553,7 +2647,21 @@ namespace NightFox
                 Stage("Starting the title", known == 0
                     ? "First run on this PC: every scene compiles its pipelines the first time it is shown. The first scene keeps the loading picture while they are made (up to two minutes); later ones can be slow and miss objects for about a minute. This is remembered; the next start compiles them here, ahead. F1 while playing: settings."
                     : "The window appears in about half a minute. F1 while playing: settings, restart, quit.", -1, 0);
-                Ui(delegate { Start(exe, console, env); });
+                string engine = Victory;
+                Dictionary<string, string> launchEnv = new Dictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
+                // Only the actual game process, never get-mfg, shaders or warm,
+                // runs from the proxy directory. Keep config/SDK paths absolute
+                // and the original working directory for existing user settings.
+                launchEnv.Remove("VICTORY_MFG_WINMM_PROXY");
+                if (MfgProxy.Use(store, launchEnv))
+                {
+                    Stage("Preparing WinMM MFG proxy", "Verifying the optional DLL and isolated NightFox engine.", -1, 0);
+                    engine = MfgProxy.Prepare(engine, here);
+                    launchEnv["VICTORY_MFG_WINMM_PROXY"] = "1";
+                    File.AppendAllText(Path.Combine(Store.LogDir, "get-mfg.log"), "\r\nWinMM proxy runtime: " + Path.GetDirectoryName(engine) + "\r\n");
+                }
+                if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
+                Ui(delegate { Start(exe, console, launchEnv, engine); });
             }
             catch (Exception e)
             {
@@ -2618,7 +2726,7 @@ namespace NightFox
             catch (Exception) { }
         }
 
-        void Start(string exe, string console, Dictionary<string, string> env)
+        void Start(string exe, string console, Dictionary<string, string> env, string engine)
         {
             if (cancelled) { BackToLauncher("Cancelled."); return; }
             try
@@ -2638,7 +2746,8 @@ namespace NightFox
                 parts.Sort(StringComparer.Ordinal);
                 log.WriteLine("# launcher " + Application.ProductVersion + "; card: " + card.Name + string.Format(" {0:0.#} GB", card.Gb) + "; console=" + console + "; display=" + store.Get("display", "fullscreen") + "; switches: " + string.Join(" ", parts.ToArray()));
                 Process p2 = new Process();
-                p2.StartInfo = Info(Victory, "run \"" + exe + "\" --console " + console + " --execute", here, env);
+                log.WriteLine("# engine: " + engine);
+                p2.StartInfo = Info(engine, "run \"" + exe + "\" --console " + console + " --execute", here, env);
                 StreamWriter w = log;
                 DataReceivedEventHandler on = delegate(object sender, DataReceivedEventArgs e)
                 {

@@ -334,3 +334,14 @@ Or use the script launcher:
 ```
 
 Turn off the setting or remove the environment variable to disable loading. The cached DLL may be deleted after quitting the game. This integration has not been tested with a physical RTX 2070.
+
+
+### Alternative WinMM proxy loading (community guide)
+
+The [community guide of December 1, 2026](https://www.reddit.com/r/FitGirlRepack/comments/1y9vu7q/guide_getting_mfg_unlocker_working_with_foxhound/) uses the `winmm.dll` filename, which is an officially supported installation name in [MFG Unlocker's v1.7.2 documentation](https://github.com/dashdogy/MFG-Unlocker/blob/v1.7.2/docs/install.md). The guide reports results on an RTX 3070; it is not a hardware test on RTX 2070 or proof of 6x.
+
+In NightFox choose Graphics: DLSS Performance or Balanced, Display: Fullscreen; Frame generation: MFG Unlocker On, MFG loading method: WinMM proxy, Frame Generation: 2x initially. Enable HAGS in Windows and restart if necessary. Press Play. NightFox checks the same pinned release ZIP/DLL digests as before and stages a verified copy as `winmm.dll` beside an isolated engine executable under `%LOCALAPPDATA%\\NightFox\\mfg-proxy\\v1.7.2`. It copies the local Agility runtime when present and never overwrites an unrelated DLL or installs it in the game or system directory. The regular launcher/engine and shader preparation tools do not use that folder. The engine checks that Windows loaded that exact proxy before enabling the MFG path; it does not load a second copy from the cache. If WinMM loading does not work on your machine, select Direct DLL loading and restart.
+
+Open the mod menu with Backspace, set Follow game to use the launcher's multiplier, or choose a fixed multiplier there as in the guide. Try 3x/4x after 2x; 5x/6x remain experimental and depend on actual reported support. The mod's `RTXMFG-*.log` files and settings are beside the isolated engine; use **MFG proxy logs** in the launcher and the exact runtime path in `get-mfg.log`. Switching the loader method, disabling MFG or choosing FSR 3 uses the ordinary executable on the next launch. Existing manual `winmm.dll` beside the ordinary engine is not overwritten or deleted. Close NightFox and back it up before using managed installation.
+
+The previous direct `upscaler-check --require-mfg` smoke-test path is unchanged. The WinMM alternative needs a Windows run to verify proxy loading and actual output; no RTX hardware validation has yet been performed.
